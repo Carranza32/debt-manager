@@ -684,25 +684,7 @@ export default function DashboardClient({
         </div>
       )}
 
-      {/* ── Fourth Row: Warn banner ───────────────────────────────── */}
-      {insufficientDebts.length > 0 && (
-        <div className="bg-red-50/50 border border-red-100 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="h-9 w-9 rounded-full bg-red-100 flex items-center justify-center text-red-600 shrink-0">
-              <AlertTriangle className="h-5 w-5" />
-            </div>
-            <p className="text-xs text-red-950 font-medium leading-relaxed">
-              Con tu excedente actual (<span className="font-bold text-red-800">${totalBudget}</span>), el abono sugerido (<span className="font-bold text-red-800">$0</span>) no cubre los intereses mensuales de esta deuda. Aumenta tu presupuesto mensual para evitar cargos adicionales.
-            </p>
-          </div>
-          <Link
-            href="/configuracion"
-            className="text-xs font-bold text-red-700 hover:text-red-900 underline underline-offset-2 shrink-0 self-end sm:self-center"
-          >
-            Ajustar Presupuesto
-          </Link>
-        </div>
-      )}
+
 
       {/* ── Payment modal ─────────────────────────────────────────── */}
       <div className={`modal ${isPaymentOpen ? 'modal-open' : ''}`} role="dialog">
