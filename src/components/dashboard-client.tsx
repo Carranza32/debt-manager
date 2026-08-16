@@ -12,6 +12,8 @@ import {
 } from '@/lib/debt-strategy';
 import { registrarPago, crearDeuda } from '@/app/actions/debts';
 import { Debt, Payment, UserSettings, StrategyType } from '@/types/debt';
+import { Paycheck, RecurringExpense } from '@/types/finance';
+import { generatePaymentPlan, evaluateFinancialHealth } from '@/lib/finance';
 import {
   TrendingDown,
   Calendar,
@@ -25,13 +27,18 @@ import {
   Car,
   Home,
   Banknote,
-  Percent as PercentIcon
+  Percent as PercentIcon,
+  Wallet,
+  ShieldAlert,
+  Zap
 } from 'lucide-react';
 
 
 interface DashboardClientProps {
   initialDebts: Debt[];
   settings: UserSettings;
+  paychecks?: Paycheck[];
+  recurringExpenses?: RecurringExpense[];
   currentMonthPayments: Payment[];
   budgetProgress?: any[];
 }
@@ -39,6 +46,8 @@ interface DashboardClientProps {
 export default function DashboardClient({
   initialDebts,
   settings,
+  paychecks = [],
+  recurringExpenses = [],
   currentMonthPayments,
   budgetProgress = [],
 }: DashboardClientProps) {
@@ -210,8 +219,111 @@ export default function DashboardClient({
     };
   });
 
+  const paymentPlan = generatePaymentPlan(paychecks, recurringExpenses, initialDebts, strategy);
+  const healthAlerts = evaluateFinancialHealth(paymentPlan.period, initialDebts);
+
   return (
     <div className="space-y-10">
+
+      {/* ── SECCIÓN 1: PRÓXIMA QUINCENA & DECISIÓN DE FLUJO DE CAJA ── */}
+      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl border border-indigo-900/50 space-y-6">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-white/10 pb-4">
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 rounded-full text-xs font-semibold uppercase tracking-wider mb-2">
+              <Zap className="h-3.5 w-3.5" />
+              {paymentPlan.period.periodLabel}
+            </div>
+            <h2 className="text-xl font-bold">Planificación de Flujo de Caja</h2>
+          </div>
+
+          <div className="flex items-center gap-2 bg-white/10 px-4 py-2 rounded-2xl backdrop-blur-md">
+            <Wallet className="h-5 w-5 text-indigo-400" />
+            <div>
+              <span className="text-[10px] text-slate-300 uppercase block leading-none">Disponible para Deuda</span>
+              <span className="text-xl font-black text-emerald-400 tabular-nums">
+                ${paymentPlan.period.liquidity.available_for_extra_debt.toLocaleString('es-SV', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Breakdown Grid */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+          <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+            <span className="text-xs text-slate-400 block">Ingreso Quincenal</span>
+            <span className="font-bold text-white text-base">${paymentPlan.period.totalIncome.toLocaleString()}</span>
+          </div>
+          <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+            <span className="text-xs text-slate-400 block">Dinero Protegido</span>
+            <span className="font-bold text-slate-300 text-base">${paymentPlan.period.liquidity.protected_cash.toLocaleString()}</span>
+          </div>
+          <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+            <span className="text-xs text-slate-400 block">Safe to Spend</span>
+            <span className="font-bold text-indigo-300 text-base">${paymentPlan.period.liquidity.safe_to_spend.toLocaleString()}</span>
+          </div>
+          <div className="bg-white/5 p-3 rounded-2xl border border-white/5">
+            <span className="text-xs text-slate-400 block">Reserva de Seguridad</span>
+            <span className="font-bold text-slate-300 text-base">${paymentPlan.period.reserveAmount.toLocaleString()}</span>
+          </div>
+        </div>
+
+        {/* Extra Payment Reduction Warning */}
+        {paymentPlan.period.extraPaymentDecision.isReduced && (
+          <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-2xl text-xs flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold block">Abono Extraordinario Ajustado por Liquidez</span>
+              <span>{paymentPlan.period.extraPaymentDecision.reductionReason}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Target Debt Recommendation */}
+        {paymentPlan.targetDebtName ? (
+          <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+              <span className="text-xs text-emerald-400 font-bold uppercase tracking-wider block">🎯 Deuda Objetivo Prioritaria</span>
+              <h3 className="text-lg font-extrabold text-white mt-0.5">{paymentPlan.targetDebtName}</h3>
+              <p className="text-xs text-slate-300 mt-1">
+                {paymentPlan.strategyUsed === 'avalancha'
+                  ? 'Priorizada por Estrategia Avalancha (tasa de interés más alta).'
+                  : paymentPlan.strategyUsed === 'cash_flow'
+                  ? 'Priorizada por Estrategia Cash Flow / Liberación de Pago Mínimo (libera dinero mensual).'
+                  : paymentPlan.strategyUsed === 'manual'
+                  ? 'Priorizada manualmente por el usuario.'
+                  : paymentPlan.hasUnknownInterestRates
+                  ? 'Priorizada por Estrategia Bola de Nieve (saldo menor) debido a tasas de interés no registradas.'
+                  : 'Priorizada por Estrategia Bola de Nieve (saldo menor).'}
+              </p>
+            </div>
+            {paymentPlan.targetDebtId && (
+              <button
+                onClick={() => handleOpenPayment(paymentPlan.targetDebtId!)}
+                className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm rounded-xl shadow-lg transition-transform active:scale-95 whitespace-nowrap"
+              >
+                Pagar ${paymentPlan.period.liquidity.available_for_extra_debt.toLocaleString()} Extra
+              </button>
+            )}
+          </div>
+        ) : null}
+
+        {/* Health Alerts */}
+        {healthAlerts.map((alert, idx) => (
+          <div key={idx} className={`p-3.5 rounded-2xl border flex items-start gap-3 text-xs ${
+            alert.type === 'danger'
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              : alert.type === 'warning'
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+              : 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+          }`}>
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block font-semibold">{alert.title}</strong>
+              <span className="opacity-90">{alert.message}</span>
+            </div>
+          </div>
+        ))}
+      </div>
 
       {/* ── First Row: Stats cards ────────────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

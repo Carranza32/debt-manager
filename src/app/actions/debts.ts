@@ -25,6 +25,9 @@ export async function crearDeuda(data: {
   monto_original: number;
   saldo_actual: number;
   tasa_interes_anual: number;
+  interest_rate_status?: 'known' | 'unknown' | 'estimated';
+  credit_limit?: number | null;
+  priority?: number | null;
   fecha_corte: number | null;
   fecha_pago: number | null;
   pago_minimo: number;
@@ -38,6 +41,9 @@ export async function crearDeuda(data: {
     monto_original: data.monto_original,
     saldo_actual: data.saldo_actual,
     tasa_interes_anual: data.tasa_interes_anual,
+    interest_rate_status: data.interest_rate_status || 'known',
+    credit_limit: data.credit_limit || null,
+    priority: data.priority || 0,
     fecha_corte: data.fecha_corte,
     fecha_pago: data.fecha_pago,
     pago_minimo: data.pago_minimo,
@@ -63,6 +69,9 @@ export async function actualizarDeuda(
     monto_original: number;
     saldo_actual: number;
     tasa_interes_anual: number;
+    interest_rate_status?: 'known' | 'unknown' | 'estimated';
+    credit_limit?: number | null;
+    priority?: number | null;
     fecha_corte: number | null;
     fecha_pago: number | null;
     pago_minimo: number;
@@ -79,6 +88,9 @@ export async function actualizarDeuda(
       monto_original: data.monto_original,
       saldo_actual: data.saldo_actual,
       tasa_interes_anual: data.tasa_interes_anual,
+      interest_rate_status: data.interest_rate_status || 'known',
+      credit_limit: data.credit_limit || null,
+      priority: data.priority || 0,
       fecha_corte: data.fecha_corte,
       fecha_pago: data.fecha_pago,
       pago_minimo: data.pago_minimo,

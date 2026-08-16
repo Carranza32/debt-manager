@@ -28,7 +28,7 @@ export async function POST(req: Request) {
       return Response.json({ error: 'La API Key de Gemini no está configurada' }, { status: 500 });
     }
 
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
 
     const prompt = `
 Analiza esta imagen de un ticket de compra y devuelve ÚNICAMENTE un JSON con esta estructura exacta, sin texto adicional ni formateo markdown (sin backticks de bloque \`\`\`json):

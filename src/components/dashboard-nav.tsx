@@ -3,14 +3,16 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, CreditCard, Receipt, Sparkles, Settings } from 'lucide-react';
+import { Home, CreditCard, Wallet, CalendarDays, Receipt, Sparkles, Settings } from 'lucide-react';
 
 const navItems = [
-  { href: '/',              label: 'Inicio',    icon: Home       },
-  { href: '/deudas',        label: 'Deudas',    icon: CreditCard },
-  { href: '/gastos',        label: 'Gastos',    icon: Receipt    },
-  { href: '/asesor',        label: 'Asesor IA', icon: Sparkles   },
-  { href: '/configuracion', label: 'Ajustes',   icon: Settings   },
+  { href: '/', label: 'Inicio', icon: Home },
+  { href: '/deudas', label: 'Deudas', icon: CreditCard },
+  { href: '/ingresos', label: 'Ingresos', icon: Wallet },
+  { href: '/obligaciones', label: 'Facturas', icon: CalendarDays },
+  { href: '/gastos', label: 'Gastos OCR', icon: Receipt },
+  { href: '/asesor', label: 'Asesor IA', icon: Sparkles },
+  { href: '/configuracion', label: 'Ajustes', icon: Settings },
 ];
 
 export function DashboardNav() {

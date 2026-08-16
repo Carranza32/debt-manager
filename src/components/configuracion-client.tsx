@@ -134,43 +134,20 @@ export default function ConfiguracionClient({ settings, email }: ConfiguracionCl
           </div>
           <form onSubmit={handleSubmit(onSubmit)}>
             <div className="p-6 pt-0 space-y-5">
-              {/* Ingreso Mensual */}
-              <div className="space-y-1.5">
-                <Label htmlFor="ingreso_mensual" className="text-zinc-700 font-bold text-xs">Ingreso Neto Mensual</Label>
-                <div className="relative">
-                  <DollarSign className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                  <input
-                    id="ingreso_mensual"
-                    type="number"
-                    step="0.01"
-                    placeholder="0.00"
-                    disabled={isPending}
-                    className="pl-10 h-10 rounded-xl border border-gray-250/50 bg-white/40 pr-3 text-sm text-gray-900 focus:outline-none input-ios-focus w-full transition-all font-medium"
-                    {...register('ingreso_mensual')}
-                  />
+              {/* Banner Informativo de Módulo Independiente de Ingresos */}
+              <div className="p-4 bg-blue-50/70 border border-blue-200/60 rounded-2xl flex items-start gap-3">
+                <DollarSign className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <h4 className="text-xs font-bold text-slate-900">Ingresos Dinámicos por Quincena</h4>
+                  <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                    Tus ingresos ahora se gestionan de forma dinámica desde el módulo independiente <strong className="text-blue-700">Ingresos</strong>. El Financial Engine toma automáticamente tus quincenas e ingresos únicos registrados para calcular tu flujo de caja en tiempo real.
+                  </p>
+                  <div className="pt-1">
+                    <Link href="/ingresos" className="inline-flex items-center text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline">
+                      Ir a Gestionar Ingresos &rarr;
+                    </Link>
+                  </div>
                 </div>
-                {errors.ingreso_mensual && <p className="text-xs text-red-400 font-bold">{errors.ingreso_mensual.message}</p>}
-              </div>
-
-              {/* Excedente Mensual */}
-              <div className="space-y-1.5">
-                <Label htmlFor="excedente_mensual" className="text-zinc-700 font-bold text-xs">Excedente Mensual Sugerido</Label>
-                <div className="relative">
-                  <DollarSign className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                  <input
-                    id="excedente_mensual"
-                    type="number"
-                    step="0.01"
-                    placeholder="0.00"
-                    disabled={isPending}
-                    className="pl-10 h-10 rounded-xl border border-gray-250/50 bg-white/40 pr-3 text-sm text-gray-900 focus:outline-none input-ios-focus w-full transition-all font-bold"
-                    {...register('excedente_mensual')}
-                  />
-                </div>
-                <p className="text-[10px] text-muted-foreground leading-normal font-bold uppercase tracking-wide">
-                  Es el dinero extra (sobre tus gastos fijos) que estás dispuesto a usar exclusivamente para amortizar deudas cada mes.
-                </p>
-                {errors.excedente_mensual && <p className="text-xs text-red-400 font-bold">{errors.excedente_mensual.message}</p>}
               </div>
 
               {/* Estrategia Selector */}

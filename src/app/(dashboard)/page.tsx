@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { obtenerProgresoPresupuestos } from '@/app/actions/budgets';
 import DashboardClient from '@/components/dashboard-client';
 import { Debt, Payment, UserSettings } from '@/types/debt';
+import { Paycheck, RecurringExpense } from '@/types/finance';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,8 @@ export default async function DashboardPage() {
   const now = new Date();
   const mes = now.getMonth() + 1;
   const anio = now.getFullYear();
+
+  const { data: { user } } = await supabase.auth.getUser();
 
   // Fetch debts
   const { data: debtsData } = await supabase
@@ -25,10 +28,23 @@ export default async function DashboardPage() {
     .select('*')
     .maybeSingle();
 
-  // Get current user id
-  const { data: { user } } = await supabase.auth.getUser();
+  // Fetch paychecks
+  const { data: paychecksData } = await supabase
+    .from('paychecks')
+    .select('*')
+    .eq('user_id', user?.id || '')
+    .eq('activa', true);
+
+  // Fetch recurring expenses
+  const { data: recurringData } = await supabase
+    .from('recurring_expenses')
+    .select('*')
+    .eq('user_id', user?.id || '')
+    .eq('activa', true);
 
   const debts: Debt[] = (debtsData || []) as Debt[];
+  const paychecks: Paycheck[] = (paychecksData || []) as Paycheck[];
+  const recurringExpenses: RecurringExpense[] = (recurringData || []) as RecurringExpense[];
 
   const userSettings: UserSettings = (settingsData || {
     user_id: user?.id || '',
@@ -38,7 +54,7 @@ export default async function DashboardPage() {
     updated_at: new Date().toISOString(),
   }) as UserSettings;
 
-  // Fetch payments for the current month
+  // Fetch payments for current month
   const firstDayOfMonth = new Date();
   firstDayOfMonth.setDate(1);
   const formattedFirstDay = firstDayOfMonth.toISOString().split('T')[0];
@@ -50,7 +66,7 @@ export default async function DashboardPage() {
 
   const currentMonthPayments: Payment[] = (paymentsData || []) as Payment[];
 
-  // Fetch budget progress for alert banner on main dashboard
+  // Fetch budget progress
   let budgetProgress: any[] = [];
   try {
     budgetProgress = await obtenerProgresoPresupuestos(mes, anio);
@@ -62,6 +78,8 @@ export default async function DashboardPage() {
     <DashboardClient
       initialDebts={debts}
       settings={userSettings}
+      paychecks={paychecks}
+      recurringExpenses={recurringExpenses}
       currentMonthPayments={currentMonthPayments}
       budgetProgress={budgetProgress}
     />

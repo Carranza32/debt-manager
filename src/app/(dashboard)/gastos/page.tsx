@@ -6,6 +6,8 @@ import { obtenerProgresoPresupuestos } from '@/app/actions/budgets';
 import GastosClient from '@/components/gastos-client';
 import { UserSettings } from '@/types/debt';
 
+import { obtenerQuincenas } from '@/app/actions/paychecks';
+
 export const dynamic = 'force-dynamic';
 
 export default async function GastosPage() {
@@ -30,6 +32,8 @@ export default async function GastosPage() {
   const categories = await obtenerCategorias();
   // Fetch budget progress
   const budgetProgress = await obtenerProgresoPresupuestos(mes, anio);
+  // Fetch paychecks
+  const paychecks = await obtenerQuincenas();
 
   // Fetch user settings (for monthly income)
   const { data: settingsData } = await supabase
@@ -67,6 +71,7 @@ export default async function GastosPage() {
       categories={categories}
       budgetProgress={budgetProgress}
       settings={settings}
+      paychecks={paychecks}
       currentMonth={mes}
       currentYear={anio}
       frequentMerchants={frequentMerchants}

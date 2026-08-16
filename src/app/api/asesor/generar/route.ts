@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { createClient } from '@/lib/supabase/server';
-import { priorizarDeudas } from '@/lib/debt-strategy';
+import { generatePaymentPlan, evaluateFinancialHealth } from '@/lib/finance';
 import { z } from 'zod';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
@@ -30,7 +30,21 @@ export async function POST(req: Request) {
       return Response.json({ error: 'La API Key de Gemini no está configurada' }, { status: 500 });
     }
 
-    // 1. Fetch user active debts
+    // 1. Fetch user active paychecks
+    const { data: paychecksData } = await supabase
+      .from('paychecks')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('activa', true);
+
+    // 2. Fetch user recurring expenses
+    const { data: recurringData } = await supabase
+      .from('recurring_expenses')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('activa', true);
+
+    // 3. Fetch active debts
     const { data: debtsData, error: debtsError } = await supabase
       .from('debts')
       .select('*')
@@ -41,112 +55,92 @@ export async function POST(req: Request) {
       return Response.json({ error: `Error al obtener deudas: ${debtsError.message}` }, { status: 500 });
     }
 
-    // 2. Fetch user settings
-    const { data: settingsData, error: settingsError } = await supabase
+    // 4. Fetch settings
+    const { data: settingsData } = await supabase
       .from('user_settings')
       .select('*')
       .eq('user_id', user.id)
       .maybeSingle();
 
-    if (settingsError) {
-      return Response.json({ error: `Error al obtener ajustes: ${settingsError.message}` }, { status: 500 });
-    }
+    const preferredStrategy = settingsData?.estrategia || 'avalancha';
 
-    const strategy = settingsData?.estrategia || 'avalancha';
-    const ingreso = Number(settingsData?.ingreso_mensual || 0);
-    const excedente = Number(settingsData?.excedente_mensual || 0);
+    // 5. RUN DETERMINISTIC FINANCIAL ENGINE IN TYPESCRIPT
+    const paymentPlan = generatePaymentPlan(
+      paychecksData || [],
+      recurringData || [],
+      debtsData || [],
+      preferredStrategy
+    );
 
-    // 3. Apply math prioritization algorithm
-    const prioritizedDebts = priorizarDeudas(debtsData || [], strategy);
+    const healthAlerts = evaluateFinancialHealth(paymentPlan.period, debtsData || []);
 
-    // 4. Fetch monthly expenses grouped by category
-    const now = new Date();
-    const startOfMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
-
-    const { data: expensesData, error: expensesError } = await supabase
-      .from('expenses')
-      .select('*, categories(*)')
-      .eq('user_id', user.id)
-      .gte('fecha', startOfMonth)
-      .lte('fecha', endOfMonth);
-
-    if (expensesError) {
-      return Response.json({ error: `Error al obtener gastos: ${expensesError.message}` }, { status: 500 });
-    }
-
-    const expensesByCategory: Record<string, number> = {};
-    expensesData?.forEach(exp => {
-      const catName = exp.categories?.nombre || 'Otros';
-      expensesByCategory[catName] = (expensesByCategory[catName] || 0) + Number(exp.monto);
-    });
-
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    // 6. Pass deterministic results into Gemini for explanation only
+    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
 
     const prompt = `
-Eres un asesor financiero personal empático, inteligente y directo. Analiza estos datos financieros reales del usuario y genera recomendaciones concretas y accionables en español, sin tecnicismos innecesarios.
+Eres un Asesor Financiero Personal inteligente, claro y empático.
+Regla principal: NO recalcules números. Explica el plan financiero determinista que fue calculado matemáticamente por la aplicación.
 
-DEUDAS ACTIVAS (YA PRIORIZADAS BAJO LA ESTRATEGIA: ${strategy.toUpperCase()}):
-${JSON.stringify(prioritizedDebts.map(d => ({ nombre: d.nombre, saldo_actual: d.saldo_actual, tasa_interes_anual: d.tasa_interes_anual, pago_minimo: d.pago_minimo })), null, 2)}
+DATOS CALCULADOS POR EL FINANCIAL ENGINE EN TYPESCRIPT:
+- Período: ${paymentPlan.period.periodLabel}
+- Ingreso del período: $${paymentPlan.period.totalIncome}
+- Facturas/Obligaciones recurrentes: $${paymentPlan.period.totalObligations}
+- Pagos mínimos de deuda: $${paymentPlan.period.totalMinimums}
+- Reserva de seguridad: $${paymentPlan.period.reserveAmount}
+- Dinero LIBRE disponible para la deuda objetivo (Available to Attack): $${paymentPlan.period.availableToAttack}
+- Estrategia aplicada: ${paymentPlan.strategyUsed.toUpperCase()}
+- Deuda objetivo a atacar: ${paymentPlan.targetDebtName || 'Ninguna'}
+- ¿Hay tasas de interés desconocidas?: ${paymentPlan.hasUnknownInterestRates ? 'Sí (Se usó Snowball de respaldo)' : 'No'}
+- Meses proyectados para deuda cero: ${paymentPlan.projectedDebtFreeMonths}
 
-PERFIL FINANCIERO:
-- Ingreso Neto Mensual: $${ingreso}
-- Excedente Mensual Declarado para Deudas: $${excedente}
+ALERTAS DE SALUD FINANCIERA:
+${JSON.stringify(healthAlerts, null, 2)}
 
-GASTOS DEL MES CORRIENTE POR CATEGORÍA:
-${JSON.stringify(expensesByCategory, null, 2)}
+DETALLE DE DISTRIBUCIÓN DE PAGOS POR DEUDA:
+${JSON.stringify(paymentPlan.items, null, 2)}
 
-Devuelve ÚNICAMENTE un JSON con esta estructura exacta, sin texto adicional ni formateo markdown (sin backticks de bloque \`\`\`json):
-
+Devuelve ÚNICAMENTE un JSON válido con esta estructura (sin bloques markdown \`\`\`json):
 {
-  "deuda_prioritaria": "nombre exacto de la deuda que encabeza la priorización",
-  "razonamiento": "explicación breve de 2-3 oraciones, en español natural, mencionando números reales de por qué esta deuda es la prioridad y cómo impacta su tasa de interés o saldo en su salud financiera global",
-  "alertas": ["array de alertas (máximo 2) si alguna deuda tiene un pago mínimo que no cubre intereses o está en peligro de desborde. Si no hay alertas críticas, dejar vacío []"],
+  "deuda_prioritaria": "${paymentPlan.targetDebtName || ''}",
+  "razonamiento": "Explicación en 2-3 oraciones claras de por qué se prioriza esta deuda, mencionando el disponible de $${paymentPlan.period.availableToAttack} y la estrategia ${paymentPlan.strategyUsed}.",
+  "alertas": ["Arreglo de texto con hasta 2 advertencias basadas en las alertas de salud proporcionadas."],
   "consejos": [
-    { "titulo": "título corto de 3-4 palabras", "detalle": "consejo accionable basado en sus gastos mensuales reales (ej. reducir gastos en X comercio/categoría) y cómo ese dinero extra podría acelerar el pago de sus deudas", "impacto_estimado": "ej: 'Liberarías $45/mes adicionales' o 'Liquidaría la deuda 3 meses antes'" }
+    { "titulo": "título corto", "detalle": "consejo financiero práctico sobre el flujo de caja o tasas", "impacto_estimado": "ej. Reducirías intereses o ganarías 2 meses de libertad" }
   ],
-  "resumen_general": "Una frase de 1 oración motivadora pero realista sobre el progreso general del usuario"
+  "resumen_general": "Una oración clara y motivadora sobre la meta de ser libre de deudas en aproximadamente ${paymentPlan.projectedDebtFreeMonths} meses."
 }
-
-Pautas importantes:
-1. El total de consejos debe ser de 2 a 3. Deben ser específicos basados en los gastos por categoría que te proveo.
-2. Si no hay gastos registrados todavía, sugiere definir presupuestos o recortar gastos genéricos estimando un ahorro razonable.
-3. Devuelve únicamente el string de JSON parseable.
 `;
 
     const result = await model.generateContent(prompt);
     const text = result.response.text();
-    
-    // Clean markdown blocks
     const clean = text.replace(/```json|```/g, '').trim();
-    
+
     let parsedJson;
     try {
       parsedJson = JSON.parse(clean);
     } catch (parseError) {
-      console.error('Error parsing Gemini text response as JSON:', text);
-      return Response.json({ error: 'Gemini no retornó un JSON válido', text }, { status: 500 });
+      console.error('Error parsing Gemini response:', text);
+      return Response.json({ error: 'Gemini no devolvió JSON válido', text }, { status: 500 });
     }
 
-    // Validate with Zod
     const validatedData = advisorResponseSchema.parse(parsedJson);
 
-    // 5. Save in database history
-    const { error: insertError } = await supabase
-      .from('ai_recommendations')
-      .insert({
-        user_id: user.id,
-        tipo: 'priorizacion_deuda',
-        contenido: validatedData,
-      });
+    // Save in database history
+    await supabase.from('ai_recommendations').insert({
+      user_id: user.id,
+      tipo: 'plan_financiero_flujo_caja',
+      contenido: {
+        paymentPlan,
+        advisorExplanation: validatedData,
+      },
+    });
 
-    if (insertError) {
-      console.error('Error saving recommendation in DB:', insertError);
-    }
-
-    return Response.json(validatedData);
+    return Response.json({
+      paymentPlan,
+      advisorExplanation: validatedData,
+    });
   } catch (error: any) {
     console.error('Asesor API Error:', error);
-    return Response.json({ error: error.message || 'Error interno del servidor' }, { status: 550 });
+    return Response.json({ error: error.message || 'Error interno' }, { status: 500 });
   }
 }

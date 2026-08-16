@@ -40,12 +40,15 @@ import {
 } from 'lucide-react';
 import CategoryIcon from '@/components/category-icon';
 
+import { Paycheck } from '@/types/finance';
+
 interface GastosClientProps {
   initialExpenses: any[];
   prevExpenses: any[];
   categories: any[];
   budgetProgress: any[];
   settings: UserSettings;
+  paychecks?: Paycheck[];
   currentMonth: number;
   currentYear: number;
   frequentMerchants?: string[];
@@ -58,6 +61,7 @@ export default function GastosClient({
   categories,
   budgetProgress,
   settings,
+  paychecks = [],
   currentMonth,
   currentYear,
   frequentMerchants = [],
@@ -272,9 +276,15 @@ export default function GastosClient({
   }, []);
 
   const totalGastoMes = initialExpenses.reduce((sum, e) => sum + Number(e.monto), 0);
-  const ingreso = Number(settings.ingreso_mensual || 0);
-  const excedenteReal = ingreso - totalGastoMes;
-  const excedenteTeorico = Number(settings.excedente_mensual || 0);
+  const realPaycheckIncome = (paychecks || []).reduce((sum, p) => {
+    if (!p.activa) return sum;
+    if (p.frecuencia === 'quincenal') return sum + (p.monto * 2);
+    if (p.frecuencia === 'semanal') return sum + (p.monto * 4);
+    return sum + p.monto;
+  }, 0);
+  const ingreso = realPaycheckIncome > 0 ? realPaycheckIncome : Number(settings.ingreso_mensual || 0);
+  const excedenteReal = Math.max(0, ingreso - totalGastoMes);
+  const totalPresupuestado = (budgetProgress || []).reduce((sum, b) => sum + Number(b.monto_limite || 0), 0);
 
   // Group current expenses by date
   const getFilteredExpenses = () => {
@@ -593,21 +603,20 @@ export default function GastosClient({
               <div className="p-6">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Excedente Real Disponible</p>
-                    <h2 className={`text-3xl font-black mt-2 ${excedenteReal >= excedenteTeorico ? 'text-emerald-600 dark:text-emerald-450' : 'text-amber-600 dark:text-amber-450'}`}>
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Excedente de Gastos Disponibles</p>
+                    <h2 className="text-3xl font-black mt-2 text-emerald-600 dark:text-emerald-450">
                       ${excedenteReal.toLocaleString('es-SV', { minimumFractionDigits: 2 })}
                     </h2>
                     <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1 font-semibold">
                       <Info className="h-4 w-4 shrink-0 text-primary" />
-                      <span>Ingreso mensual (${ingreso}) menos gastos reales.</span>
+                      <span>Ingreso mensual registrado (${ingreso.toLocaleString('es-SV', { minimumFractionDigits: 2 })}) menos compras del mes.</span>
                     </p>
                   </div>
                   <div className="border-t sm:border-t-0 sm:border-l border-border pt-3 sm:pt-0 sm:pl-6 space-y-1 shrink-0 w-full sm:w-auto">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Meta de Excedente</p>
-                    <p className="text-base font-bold text-foreground">${excedenteTeorico.toLocaleString('es-SV', { minimumFractionDigits: 2 })}</p>
-                    {excedenteReal < excedenteTeorico && (
-                      <p className="text-[9px] text-amber-600 dark:text-amber-500 font-bold uppercase tracking-wider">Por debajo de la meta</p>
-                    )}
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Límite de Presupuestos</p>
+                    <p className="text-base font-bold text-foreground">
+                      {totalPresupuestado > 0 ? `$${totalPresupuestado.toLocaleString('es-SV', { minimumFractionDigits: 2 })}` : 'Sin Límite'}
+                    </p>
                   </div>
                 </div>
               </div>
