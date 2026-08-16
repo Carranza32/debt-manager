@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { RecurringExpense, RecurringFrequency } from '@/types/finance';
 import { crearObligacionRecurrente, eliminarObligacionRecurrente } from '@/app/actions/recurring-expenses';
 import { Plus, CalendarDays, Trash2, ShieldAlert } from 'lucide-react';

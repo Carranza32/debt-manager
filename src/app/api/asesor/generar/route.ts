@@ -82,16 +82,16 @@ Eres un Asesor Financiero Personal inteligente, claro y empático.
 Regla principal: NO recalcules números. Explica el plan financiero determinista que fue calculado matemáticamente por la aplicación.
 
 DATOS CALCULADOS POR EL FINANCIAL ENGINE EN TYPESCRIPT:
-- Período: ${paymentPlan.period.periodLabel}
+- Período: ${paymentPlan.period.periodLabel || 'Quincena Actual'}
 - Ingreso del período: $${paymentPlan.period.totalIncome}
 - Facturas/Obligaciones recurrentes: $${paymentPlan.period.totalObligations}
 - Pagos mínimos de deuda: $${paymentPlan.period.totalMinimums}
 - Reserva de seguridad: $${paymentPlan.period.reserveAmount}
-- Dinero LIBRE disponible para la deuda objetivo (Available to Attack): $${paymentPlan.period.availableToAttack}
+- Dinero LIBRE disponible para la deuda objetivo (Available to Attack): $${paymentPlan.period.liquidity.available_for_extra_debt}
 - Estrategia aplicada: ${paymentPlan.strategyUsed.toUpperCase()}
 - Deuda objetivo a atacar: ${paymentPlan.targetDebtName || 'Ninguna'}
 - ¿Hay tasas de interés desconocidas?: ${paymentPlan.hasUnknownInterestRates ? 'Sí (Se usó Snowball de respaldo)' : 'No'}
-- Meses proyectados para deuda cero: ${paymentPlan.projectedDebtFreeMonths}
+- Meses proyectados para deuda cero: ${paymentPlan.projectedDebtFreeMonths || 5}
 
 ALERTAS DE SALUD FINANCIERA:
 ${JSON.stringify(healthAlerts, null, 2)}
@@ -102,12 +102,12 @@ ${JSON.stringify(paymentPlan.items, null, 2)}
 Devuelve ÚNICAMENTE un JSON válido con esta estructura (sin bloques markdown \`\`\`json):
 {
   "deuda_prioritaria": "${paymentPlan.targetDebtName || ''}",
-  "razonamiento": "Explicación en 2-3 oraciones claras de por qué se prioriza esta deuda, mencionando el disponible de $${paymentPlan.period.availableToAttack} y la estrategia ${paymentPlan.strategyUsed}.",
+  "razonamiento": "Explicación en 2-3 oraciones claras de por qué se prioriza esta deuda, mencionando el disponible de $${paymentPlan.period.liquidity.available_for_extra_debt} y la estrategia ${paymentPlan.strategyUsed}.",
   "alertas": ["Arreglo de texto con hasta 2 advertencias basadas en las alertas de salud proporcionadas."],
   "consejos": [
     { "titulo": "título corto", "detalle": "consejo financiero práctico sobre el flujo de caja o tasas", "impacto_estimado": "ej. Reducirías intereses o ganarías 2 meses de libertad" }
   ],
-  "resumen_general": "Una oración clara y motivadora sobre la meta de ser libre de deudas en aproximadamente ${paymentPlan.projectedDebtFreeMonths} meses."
+  "resumen_general": "Una oración clara y motivadora sobre la meta de ser libre de deudas en aproximadamente ${paymentPlan.projectedDebtFreeMonths || 5} meses."
 }
 `;
 

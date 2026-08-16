@@ -24,7 +24,7 @@ export function evaluateFinancialHealth(
   }
 
   // 2. Available surplus check
-  if (period.availableToAttack <= 0 && period.totalIncome >= totalMandatory) {
+  if (period.liquidity.available_for_extra_debt <= 0 && period.totalIncome >= totalMandatory) {
     alerts.push({
       type: 'warning',
       title: 'Sin Excedente para Acelerar Deudas',
