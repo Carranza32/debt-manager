@@ -129,7 +129,8 @@ export async function eliminarDeuda(id: string) {
 }
 
 /**
- * Registers a payment using the database RPC transaction function.
+ * Registers a payment using the database RPC transaction function if present,
+ * or falls back to direct table insertion and debt balance update.
  */
 export async function registrarPago(
   debtId: string,
@@ -137,22 +138,82 @@ export async function registrarPago(
   fecha: string,
   nota: string | null
 ) {
-  const { supabase } = await getAuthUser();
+  const { supabase, userId } = await getAuthUser();
 
-  const { error } = await supabase.rpc('registrar_pago', {
-    p_debt_id: debtId,
-    p_monto: monto,
-    p_fecha: fecha,
-    p_nota: nota || '',
-  });
+  // Try RPC first if available in the database
+  let rpcSucceeded = false;
+  try {
+    const { error: rpcError } = await supabase.rpc('registrar_pago', {
+      p_debt_id: debtId,
+      p_monto: monto,
+      p_fecha: fecha,
+      p_nota: nota || '',
+    });
 
-  if (error) {
-    throw new Error(`Error al registrar pago: ${error.message}`);
+    if (!rpcError) {
+      rpcSucceeded = true;
+    } else {
+      console.warn('RPC registrar_pago fallback to direct queries:', rpcError.message);
+    }
+  } catch (err: any) {
+    console.warn('RPC registrar_pago execution error, falling back:', err?.message || err);
+  }
+
+  // Fallback if RPC function is missing or failed in Supabase
+  if (!rpcSucceeded) {
+    // 1. Fetch current debt to verify ownership and retrieve actual balance
+    const { data: debt, error: fetchError } = await supabase
+      .from('debts')
+      .select('id, saldo_actual')
+      .eq('id', debtId)
+      .eq('user_id', userId)
+      .single();
+
+    if (fetchError || !debt) {
+      throw new Error(`No se encontró la deuda: ${fetchError?.message || 'Deuda no encontrada'}`);
+    }
+
+    // 2. Insert payment record
+    const { error: paymentError } = await supabase
+      .from('payments')
+      .insert({
+        debt_id: debtId,
+        user_id: userId,
+        monto: monto,
+        fecha: fecha,
+        nota: nota || null,
+      });
+
+    if (paymentError) {
+      throw new Error(`Error al registrar pago: ${paymentError.message}`);
+    }
+
+    // 3. Update debt balance
+    const currentSaldo = Number(debt.saldo_actual) || 0;
+    const nuevoSaldo = Math.max(0, currentSaldo - monto);
+    const updatePayload: { saldo_actual: number; activa?: boolean } = {
+      saldo_actual: nuevoSaldo,
+    };
+
+    if (nuevoSaldo === 0) {
+      updatePayload.activa = false;
+    }
+
+    const { error: updateError } = await supabase
+      .from('debts')
+      .update(updatePayload)
+      .eq('id', debtId)
+      .eq('user_id', userId);
+
+    if (updateError) {
+      throw new Error(`Error al actualizar saldo de la deuda: ${updateError.message}`);
+    }
   }
 
   revalidatePath('/');
   revalidatePath('/deudas');
   revalidatePath(`/deudas/${debtId}`);
+  revalidatePath('/obligaciones');
 }
 
 /**
