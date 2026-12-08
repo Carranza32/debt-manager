@@ -1,43 +1,40 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { 
-  Sparkles, 
-  Loader2, 
-  AlertTriangle, 
-  HelpCircle, 
-  Calendar, 
-  DollarSign, 
-  TrendingUp, 
+import {
   ArrowRight,
-  Bookmark,
+  CalendarBlank,
+  CaretRight,
   CheckCircle,
+  CircleNotch,
   Lightbulb,
-  ChevronRight
-} from 'lucide-react';
+  Sparkle,
+  Warning,
+} from '@phosphor-icons/react';
+import { cn } from '@/lib/utils';
 
 interface AsesorClientProps {
   initialRecommendations: any[];
 }
 
-export default function AsesorClient({ initialRecommendations }: AsesorClientProps) {
+export default function AsesorClient({
+  initialRecommendations,
+}: AsesorClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [history, setHistory] = useState<any[]>(initialRecommendations);
-  
-  // Set default active advice to the most recent one if available
   const [activeAdvice, setActiveAdvice] = useState<any | null>(
     initialRecommendations.length > 0 ? initialRecommendations[0] : null
   );
 
   const handleGenerate = () => {
     startTransition(async () => {
-      const toastId = toast.loading('Gemini está analizando tus finanzas... Esto puede tardar unos segundos.');
+      const toastId = toast.loading(
+        'Analizando tus ingresos, deudas y gastos...'
+      );
       try {
         const response = await fetch('/api/asesor/generar', {
           method: 'POST',
@@ -45,25 +42,26 @@ export default function AsesorClient({ initialRecommendations }: AsesorClientPro
 
         if (!response.ok) {
           const errData = await response.json();
-          throw new Error(errData.error || 'Error al generar recomendación');
+          throw new Error(errData.error || 'Error al generar diagnóstico');
         }
 
         const data = await response.json();
-        toast.success('Diagnóstico financiero generado con éxito ✨', { id: toastId });
+        toast.success('Diagnóstico financiero listo', { id: toastId });
 
-        // Add to local history list
         const newRecord = {
-          id: Math.random().toString(), // temp ID for local state
+          id: `temp-${Date.now()}`,
           tipo: 'priorizacion_deuda',
           contenido: data,
           created_at: new Date().toISOString(),
         };
 
-        setHistory([newRecord, ...history]);
+        setHistory((prev) => [newRecord, ...prev]);
         setActiveAdvice(newRecord);
         router.refresh();
       } catch (err: any) {
-        toast.error(err.message || 'Error al procesar la solicitud', { id: toastId });
+        toast.error(err?.message || 'No se pudo generar el diagnóstico', {
+          id: toastId,
+        });
       }
     });
   };
@@ -72,181 +70,235 @@ export default function AsesorClient({ initialRecommendations }: AsesorClientPro
     setActiveAdvice(advice);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
   const content = activeAdvice?.contenido;
 
   return (
     <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-border pb-4">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground flex items-center gap-2 font-sans">
-            <Sparkles className="h-7 w-7 text-primary" />
-            Asesor Financiero IA
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground text-display">
+            Asesor
           </h1>
-          <p className="text-sm text-muted-foreground font-medium">
-            Recomendaciones empáticas y estrategias accionables generadas por Gemini para liquidar tus deudas.
+          <p className="text-sm text-muted-foreground mt-1">
+            Diagnóstico personalizado basado en tus deudas, ingresos y gastos reales.
           </p>
         </div>
-        <Button
+
+        <button
+          type="button"
           onClick={handleGenerate}
           disabled={isPending}
-          className="bg-primary text-primary-foreground hover:opacity-90 font-semibold cursor-pointer shadow-lg w-full sm:w-auto flex items-center justify-center gap-2 h-10 rounded-xl px-5 transition-all"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer disabled:opacity-60 self-start sm:self-auto"
         >
           {isPending ? (
             <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Analizando...
+              <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
+              <span>Analizando...</span>
             </>
           ) : (
             <>
-              <Sparkles className="h-4 w-4" />
-              Generar Recomendación
+              <Sparkle weight="fill" className="h-4 w-4" />
+              <span>Generar diagnóstico</span>
             </>
           )}
-        </Button>
+        </button>
       </div>
 
-      {activeAdvice ? (
-        <div className="grid gap-6 md:grid-cols-3">
-          {/* Main advice content column */}
-          <div className="md:col-span-2 space-y-6">
-            {/* Reasoning Card */}
-            <div className="glass-card text-card-foreground shadow-xl overflow-hidden relative rounded-[20px]">
-              <div className="absolute top-0 right-0 -z-10 h-32 w-32 rounded-full bg-primary/5 blur-xl" />
-              <div className="p-6 pb-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1">
-                  <Bookmark className="h-3.5 w-3.5" />
-                  Estrategia Recomendada — {new Date(activeAdvice.created_at).toLocaleDateString('es-SV', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric'
-                  })}
-                </p>
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mt-1">
-                  <div>
-                    <span className="text-xs text-muted-foreground font-semibold">Atacar Primero</span>
-                    <h2 className="text-2xl font-extrabold text-foreground mt-0.5">
+      {activeAdvice && content ? (
+        <div className="grid gap-6 lg:grid-cols-12 items-start">
+          {/* Main Diagnosis Column */}
+          <div className="lg:col-span-8 space-y-6">
+            <article className="apple-frost-hero overflow-hidden">
+              <div className="p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                        Prioridad recomendada
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {new Date(activeAdvice.created_at).toLocaleDateString(
+                          'es-SV',
+                          {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          }
+                        )}
+                      </span>
+                    </div>
+                    <h2 className="text-2xl font-bold text-foreground text-title pt-1">
                       {content.deuda_prioritaria || 'Sin deudas pendientes'}
                     </h2>
                   </div>
-                  <Badge className="bg-primary/10 text-primary border border-primary/20 text-xs py-1 px-3 rounded-full font-bold">
-                    Máxima Prioridad
-                  </Badge>
+
+                  <Link
+                    href="/deudas"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-surface-secondary px-3.5 text-xs font-semibold text-foreground hover:bg-surface-tertiary apple-press self-start"
+                  >
+                    <span>Ir a Deudas</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
                 </div>
-              </div>
-              <div className="p-6 pt-0 space-y-4">
-                <p className="text-sm text-foreground leading-relaxed font-medium">
+
+                <p className="text-sm text-foreground/90 leading-relaxed">
                   {content.razonamiento}
                 </p>
 
-                {/* Warnings / Alerts */}
-                {content.alertas && content.alertas.length > 0 && (
-                  <div className="space-y-2 pt-4 border-t border-border">
+                {/* Risk Alerts */}
+                {Array.isArray(content.alertas) && content.alertas.length > 0 && (
+                  <div className="space-y-2 pt-2">
                     {content.alertas.map((alerta: string, idx: number) => (
-                      <div key={idx} className="text-xs bg-red-500/5 border border-red-500/25 p-3.5 rounded-xl text-red-700 dark:text-red-305 flex gap-2.5 items-start font-medium">
-                        <AlertTriangle className="h-4.5 w-4.5 text-red-500 shrink-0 mt-0.5" />
-                        <div className="space-y-0.5">
-                          <p className="font-bold text-foreground">Alerta de Riesgo Financiero</p>
-                          <p className="text-muted-foreground">{alerta}</p>
-                        </div>
+                      <div
+                        key={idx}
+                        className="flex items-start gap-2.5 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-3 text-xs text-destructive"
+                      >
+                        <Warning weight="fill" className="h-4 w-4 shrink-0 mt-0.5" />
+                        <p className="leading-relaxed">{alerta}</p>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+
               {content.resumen_general && (
-                <div className="border-t border-border bg-zinc-100/5 dark:bg-zinc-950/20 py-3.5 px-6 rounded-b-[20px]">
-                  <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-450 flex items-center gap-1.5 font-bold uppercase tracking-wider">
-                    <CheckCircle className="h-4 w-4 text-emerald-500 shrink-0" />
-                    {content.resumen_general}
-                  </p>
+                <div className="border-t border-border bg-surface-secondary/50 px-5 sm:px-6 py-3.5 flex items-center gap-2 text-xs font-medium text-success">
+                  <CheckCircle weight="duotone" className="h-4 w-4 shrink-0" />
+                  <span>{content.resumen_general}</span>
                 </div>
               )}
-            </div>
+            </article>
 
             {/* Actionable Tips */}
-            <div className="space-y-3">
-              <h2 className="text-lg font-bold text-foreground flex items-center gap-1.5">
-                <Lightbulb className="h-5 w-5 text-yellow-500" />
-                Consejos de Recorte de Gastos
-              </h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {content.consejos && content.consejos.map((c: any, idx: number) => (
-                  <div key={idx} className="glass-card text-card-foreground shadow-sm flex flex-col justify-between rounded-[20px]">
-                    <div className="p-6 pb-2">
-                      <h3 className="text-sm font-extrabold text-foreground capitalize">{c.titulo}</h3>
-                    </div>
-                    <div className="p-6 pt-0 pb-3 flex-1">
-                      <p className="text-xs text-muted-foreground leading-relaxed font-semibold">{c.detalle}</p>
-                    </div>
-                    <div className="border-t border-border bg-zinc-100/5 dark:bg-zinc-950/15 py-2.5 px-6 rounded-b-[20px]">
-                      <div className="text-[10px] text-emerald-600 dark:text-emerald-450 font-bold flex items-center gap-1.5 w-full justify-between">
-                        <span className="text-muted-foreground uppercase">Impacto</span>
-                        <span className="bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-sans">{c.impacto_estimado}</span>
+            {Array.isArray(content.consejos) && content.consejos.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="text-base font-semibold text-foreground text-title flex items-center gap-2">
+                  <Lightbulb weight="duotone" className="h-4 w-4 text-warning" />
+                  <span>Oportunidades de recorte</span>
+                </h2>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {content.consejos.map((c: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="apple-frost p-5 flex flex-col justify-between gap-4"
+                    >
+                      <div className="space-y-1.5">
+                        <h3 className="text-sm font-semibold text-foreground">
+                          {c.titulo}
+                        </h3>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          {c.detalle}
+                        </p>
                       </div>
+
+                      {c.impacto_estimado && (
+                        <div className="pt-3 border-t border-border flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">
+                            Impacto estimado
+                          </span>
+                          <span className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-semibold text-success text-numeric">
+                            {c.impacto_estimado}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Historical List sidebar */}
-          <div className="space-y-4">
-            <h2 className="text-base font-bold text-foreground">Historial de Diagnósticos</h2>
+          {/* History Sidebar */}
+          <aside className="lg:col-span-4 space-y-3">
+            <h2 className="text-base font-semibold text-foreground text-title">
+              Historial de diagnósticos
+            </h2>
+
             {history.length <= 1 ? (
-              <div className="glass-card text-card-foreground p-5 text-center text-muted-foreground text-xs rounded-[20px] font-semibold">
-                Solo posees el diagnóstico actual. Haz clic en "Generar Recomendación" para crear nuevos análisis cuando tu situación varíe.
+              <div className="apple-frost p-5 text-xs text-muted-foreground leading-relaxed">
+                Aquí aparecerán tus diagnósticos anteriores para comparar tu evolución cuando cambien tus ingresos o deudas.
               </div>
             ) : (
-              <div className="grid gap-2.5 max-h-[480px] overflow-y-auto pr-1">
+              <div className="apple-frost divide-y divide-border overflow-hidden max-h-[460px] overflow-y-auto">
                 {history.map((adv) => {
                   const isActive = activeAdvice?.id === adv.id;
                   return (
                     <button
                       key={adv.id}
+                      type="button"
                       onClick={() => selectActiveFromHistory(adv)}
-                      className={`text-left p-3.5 rounded-xl border transition-all w-full flex items-center justify-between cursor-pointer ${
-                        isActive 
-                          ? 'border-primary bg-primary/10' 
-                          : 'border-border bg-background hover:bg-zinc-150 dark:hover:bg-zinc-800/40'
-                      }`}
+                      className={cn(
+                        'w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer',
+                        isActive
+                          ? 'bg-accent'
+                          : 'hover:bg-surface-secondary/50'
+                      )}
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className={`text-xs font-bold truncate ${isActive ? 'text-primary' : 'text-foreground'}`}>
-                          Prioridad: {adv.contenido?.deuda_prioritaria || 'Liquidada'}
+                      <div className="min-w-0">
+                        <p
+                          className={cn(
+                            'text-xs font-semibold truncate',
+                            isActive ? 'text-primary' : 'text-foreground'
+                          )}
+                        >
+                          {adv.contenido?.deuda_prioritaria || 'Diagnóstico'}
                         </p>
-                        <p className="text-[10px] text-muted-foreground flex items-center gap-1 mt-1 font-bold">
-                          <Calendar className="h-3 w-3" />
-                          {new Date(adv.created_at).toLocaleDateString('es-SV', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric'
-                          })}
+                        <p className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
+                          <CalendarBlank className="h-3 w-3" />
+                          <span>
+                            {new Date(adv.created_at).toLocaleDateString(
+                              'es-SV',
+                              {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              }
+                            )}
+                          </span>
                         </p>
                       </div>
-                      <ChevronRight className="h-4 w-4 text-zinc-450 shrink-0 ml-2" />
+                      <CaretRight weight="bold" className="h-4 w-4 text-muted-foreground shrink-0" />
                     </button>
                   );
                 })}
               </div>
             )}
-          </div>
+          </aside>
         </div>
       ) : (
-        /* EMPTY STATE VIEW */
-        <div className="glass-card text-card-foreground py-16 text-center text-zinc-550 max-w-xl mx-auto mt-6 rounded-[20px]">
-          <div className="space-y-4">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-650">
-              <Sparkles className="h-7 w-7 text-primary animate-pulse" />
-            </div>
-            <div className="space-y-1.5 px-6">
-              <h2 className="text-lg font-bold text-foreground">¿Cómo salir de deudas rápido?</h2>
-              <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed font-semibold">
-                Haz clic en el botón superior para analizar tu panorama de deudas e ingreso. Gemini construirá una guía de consejos específicos para acelerar tu libertad financiera.
-              </p>
-            </div>
+        <div className="apple-frost-hero p-12 text-center space-y-4 max-w-xl mx-auto">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-primary">
+            <Sparkle weight="duotone" className="h-6 w-6" />
           </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-semibold text-foreground">
+              Obtén un diagnóstico financiero
+            </h2>
+            <p className="text-xs text-muted-foreground max-w-sm mx-auto leading-relaxed">
+              Analizaremos tus deudas, tasas, quincenas y hábitos de consumo para darte una ruta clara paso a paso.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={isPending}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer disabled:opacity-60"
+          >
+            {isPending ? (
+              <>
+                <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
+                <span>Analizando...</span>
+              </>
+            ) : (
+              <>
+                <Sparkle weight="fill" className="h-4 w-4" />
+                <span>Generar primer diagnóstico</span>
+              </>
+            )}
+          </button>
         </div>
       )}
     </div>

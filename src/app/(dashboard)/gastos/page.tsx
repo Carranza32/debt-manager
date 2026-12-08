@@ -1,21 +1,38 @@
 import React from 'react';
-import { createClient } from '@/lib/supabase/server';
-import { obtenerGastos, obtenerComerciosFrecuentes } from '@/app/actions/expenses';
+import { redirect } from 'next/navigation';
+import { createClient, getCachedUser } from '@/lib/supabase/server';
 import { obtenerCategorias } from '@/app/actions/categories';
-import { obtenerProgresoPresupuestos } from '@/app/actions/budgets';
 import GastosClient from '@/components/gastos-client';
-import { UserSettings } from '@/types/debt';
-
-import { obtenerQuincenas } from '@/app/actions/paychecks';
+import type { UserSettings } from '@/types/debt';
 
 export const dynamic = 'force-dynamic';
 
-export default async function GastosPage() {
-  const supabase = await createClient();
+interface GastosPageProps {
+  searchParams: Promise<{ mes?: string; anio?: string; tab?: string }>;
+}
+
+export default async function GastosPage({ searchParams }: GastosPageProps) {
+  const [params, { user, error }, supabase] = await Promise.all([
+    searchParams,
+    getCachedUser(),
+    createClient(),
+  ]);
+
+  if (error || !user) {
+    redirect('/login');
+  }
 
   const now = new Date();
-  const mes = now.getMonth() + 1;
-  const anio = now.getFullYear();
+  const parsedMes = Number(params.mes);
+  const parsedAnio = Number(params.anio);
+  const mes =
+    Number.isInteger(parsedMes) && parsedMes >= 1 && parsedMes <= 12
+      ? parsedMes
+      : now.getMonth() + 1;
+  const anio =
+    Number.isInteger(parsedAnio) && parsedAnio >= 2020 && parsedAnio <= 2035
+      ? parsedAnio
+      : now.getFullYear();
 
   let prevMes = mes - 1;
   let prevAnio = anio;
@@ -24,45 +41,115 @@ export default async function GastosPage() {
     prevAnio = anio - 1;
   }
 
-  // Fetch current month expenses
-  const expenses = await obtenerGastos(mes, anio);
-  // Fetch previous month expenses for MoM analytics
-  const prevExpenses = await obtenerGastos(prevMes, prevAnio);
-  // Fetch categories (will trigger auto-seed if empty)
-  const categories = await obtenerCategorias();
-  // Fetch budget progress
-  const budgetProgress = await obtenerProgresoPresupuestos(mes, anio);
-  // Fetch paychecks
-  const paychecks = await obtenerQuincenas();
+  const prevStart = `${prevAnio}-${String(prevMes).padStart(2, '0')}-01`;
+  const currStart = `${anio}-${String(mes).padStart(2, '0')}-01`;
+  const currEnd = new Date(anio, mes, 0).toISOString().split('T')[0];
 
-  // Fetch user settings (for monthly income)
-  const { data: settingsData } = await supabase
-    .from('user_settings')
-    .select('*')
-    .maybeSingle();
+  const validTabs = ['gastos', 'presupuestos', 'facturas', 'ingresos'] as const;
+  const initialTab = validTabs.includes(params.tab as any)
+    ? (params.tab as (typeof validTabs)[number])
+    : 'gastos';
 
-  const settings: UserSettings = (settingsData || {
-    user_id: '',
+  const [
+    twoMonthExpensesRes,
+    categoriesRes,
+    budgetsRes,
+    paychecksRes,
+    recurringRes,
+    settingsRes,
+    recentExpensesRes,
+  ] = await Promise.all([
+    supabase
+      .from('expenses')
+      .select('*, categories(*)')
+      .eq('user_id', user.id)
+      .gte('fecha', prevStart)
+      .lte('fecha', currEnd)
+      .order('fecha', { ascending: false }),
+    supabase
+      .from('categories')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('es_default', { ascending: false })
+      .order('nombre', { ascending: true }),
+    supabase
+      .from('budgets')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('mes', mes)
+      .eq('anio', anio),
+    supabase
+      .from('paychecks')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('recurring_expenses')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('dia_vencimiento', { ascending: true }),
+    supabase.from('user_settings').select('*').maybeSingle(),
+    supabase
+      .from('expenses')
+      .select('comercio, categoria_id')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(200),
+  ]);
+
+  const allTwoMonthExpenses = twoMonthExpensesRes.data || [];
+  const expenses = allTwoMonthExpenses.filter((e) => e.fecha >= currStart);
+  const prevExpenses = allTwoMonthExpenses.filter((e) => e.fecha < currStart);
+
+  let categories = categoriesRes.data || [];
+  if (categories.length === 0) {
+    categories = await obtenerCategorias().catch(() => []);
+  }
+
+  const budgets = budgetsRes.data || [];
+  const budgetProgress = categories.map((cat) => {
+    const budget = budgets.find((b) => b.categoria_id === cat.id);
+    const totalGasto = expenses
+      .filter((e) => e.categoria_id === cat.id)
+      .reduce((sum, e) => sum + Number(e.monto), 0);
+    const limite = budget ? Number(budget.monto_limite) : 0;
+
+    return {
+      categoria: cat,
+      monto_limite: limite,
+      total_gastado: totalGasto,
+      excedido: budget ? totalGasto > limite : false,
+      porcentaje: limite > 0 ? Math.round((totalGasto / limite) * 100) : 0,
+    };
+  });
+
+  const paychecks = paychecksRes.data || [];
+  const recurringExpenses = recurringRes.data || [];
+
+  const settings: UserSettings = (settingsRes.data || {
+    user_id: user.id,
     ingreso_mensual: null,
     excedente_mensual: null,
     estrategia: 'avalancha',
     updated_at: new Date().toISOString(),
   }) as UserSettings;
 
-  // Autocomplete and auto-category mapping support for modal
-  const frequentMerchants = await obtenerComerciosFrecuentes();
-  const { data: previousExpenses } = await supabase
-    .from('expenses')
-    .select('comercio, categoria_id')
-    .order('created_at', { ascending: false });
-
+  const merchantCounts: Record<string, number> = {};
   const merchantCategoriesMap: Record<string, string> = {};
-  previousExpenses?.forEach(exp => {
-    const name = exp.comercio.trim().toLowerCase();
-    if (name && exp.categoria_id && !merchantCategoriesMap[name]) {
-      merchantCategoriesMap[name] = exp.categoria_id;
+  (recentExpensesRes.data || []).forEach((exp) => {
+    const trimmed = exp.comercio?.trim();
+    if (trimmed) {
+      merchantCounts[trimmed] = (merchantCounts[trimmed] || 0) + 1;
+      const name = trimmed.toLowerCase();
+      if (exp.categoria_id && !merchantCategoriesMap[name]) {
+        merchantCategoriesMap[name] = exp.categoria_id;
+      }
     }
   });
+
+  const frequentMerchants = Object.keys(merchantCounts)
+    .sort((a, b) => merchantCounts[b] - merchantCounts[a])
+    .slice(0, 10);
 
   return (
     <GastosClient
@@ -72,8 +159,10 @@ export default async function GastosPage() {
       budgetProgress={budgetProgress}
       settings={settings}
       paychecks={paychecks}
+      recurringExpenses={recurringExpenses}
       currentMonth={mes}
       currentYear={anio}
+      initialTab={initialTab}
       frequentMerchants={frequentMerchants}
       merchantCategoriesMap={merchantCategoriesMap}
     />

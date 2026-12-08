@@ -1,82 +1,91 @@
 import React from 'react';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
-import { logout } from '@/app/actions/auth';
-import { LogOut, Plus } from 'lucide-react';
-import { DashboardNav } from '@/components/dashboard-nav';
+import { createClient, getCachedUser } from '@/lib/supabase/server';
+import { obtenerCategorias } from '@/app/actions/categories';
+import { AppShell } from '@/components/app-shell';
+import type { QuickActionCategory, QuickActionDebt } from '@/components/quick-action-sheet';
 
 export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
+  const [{ user, error }, supabase] = await Promise.all([
+    getCachedUser(),
+    createClient(),
+  ]);
 
   if (error || !user) {
     redirect('/login');
   }
 
+  const [debtsRes, categoriesRes, recentExpensesRes] = await Promise.all([
+    supabase
+      .from('debts')
+      .select('id, nombre, saldo_actual, pago_minimo')
+      .eq('user_id', user.id)
+      .eq('activa', true)
+      .gt('saldo_actual', 0)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('categories')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('es_default', { ascending: false })
+      .order('nombre', { ascending: true }),
+    supabase
+      .from('expenses')
+      .select('comercio, categoria_id')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(200),
+  ]);
+
+  let rawCategories = categoriesRes.data || [];
+  if (rawCategories.length === 0) {
+    rawCategories = await obtenerCategorias().catch(() => []);
+  }
+
+  const activeDebts: QuickActionDebt[] = (debtsRes.data || []).map((d) => ({
+    id: d.id,
+    nombre: d.nombre,
+    saldo_actual: Number(d.saldo_actual || 0),
+    pago_minimo: Number(d.pago_minimo || 0),
+  }));
+
+  const categories: QuickActionCategory[] = rawCategories.map((c: any) => ({
+    id: c.id,
+    nombre: c.nombre,
+    icono: c.icono || 'HelpCircle',
+    color: c.color || '#007AFF',
+  }));
+
+  const merchantCounts: Record<string, number> = {};
+  const merchantCategoriesMap: Record<string, string> = {};
+  (recentExpensesRes.data || []).forEach((exp) => {
+    const trimmed = exp.comercio?.trim();
+    if (trimmed) {
+      merchantCounts[trimmed] = (merchantCounts[trimmed] || 0) + 1;
+      const clean = trimmed.toLowerCase();
+      if (exp.categoria_id && !merchantCategoriesMap[clean]) {
+        merchantCategoriesMap[clean] = exp.categoria_id;
+      }
+    }
+  });
+
+  const frequentMerchants = Object.keys(merchantCounts)
+    .sort((a, b) => merchantCounts[b] - merchantCounts[a])
+    .slice(0, 10);
+
   return (
-    <div className="min-h-screen bg-transparent font-sans antialiased">
-
-      {/* Floating Glass Header */}
-      <header className="sticky top-4 z-40 mx-auto w-full max-w-6xl px-4 md:px-6 mt-4">
-        <div className="glass-navbar px-6 h-16 rounded-2xl flex items-center justify-between">
-
-          {/* Left side: Logo & Navigation */}
-          <div className="flex items-center gap-10">
-            <Link href="/" className="flex items-center gap-2.5 select-none cursor-pointer group">
-              <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0 transition-transform duration-350 group-hover:rotate-12" fill="none">
-                <path
-                  d="M12 2C12 2 12.5 8 15 10.5C17.5 13 22 13 22 13C22 13 16 13.5 13.5 16C11 18.5 11 22 11 22C11 22 10.5 16 8 13.5C5.5 11 2 11 2 11C2 11 8 10.5 10.5 8C13 5.5 12 2 12 2Z"
-                  fill="url(#gemini-spark)"
-                />
-                <defs>
-                  <linearGradient id="gemini-spark" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#3B82F6" />
-                    <stop offset="35%" stopColor="#8B5CF6" />
-                    <stop offset="70%" stopColor="#EC4899" />
-                    <stop offset="100%" stopColor="#F59E0B" />
-                  </linearGradient>
-                </defs>
-              </svg>
-              <div className="flex flex-col">
-                <span className="text-xl font-extrabold text-gray-900 tracking-tight leading-none">
-                  DeudZero
-                </span>
-                <span className="text-[7px] font-black text-slate-500 tracking-[0.16em] mt-1 leading-none uppercase">
-                  Financial AI
-                </span>
-              </div>
-            </Link>
-          </div>
-
-          {/* Right side: Logout Only */}
-          <div className="flex items-center gap-4">
-            {/* Mini Logout Button */}
-            <form action={logout}>
-              <button
-                type="submit"
-                title="Cerrar sesion"
-                className="h-8 w-8 flex items-center justify-center rounded-full text-gray-300 hover:text-red-500 hover:bg-red-50 transition-all cursor-pointer border-none bg-transparent"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            </form>
-          </div>
-
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 md:px-6 py-10 pb-28 md:pb-28">
-        {children}
-      </main>
-
-      {/* Unified Navigation (Tab Bar / macOS Dock) */}
-      <DashboardNav />
-    </div>
+    <AppShell
+      userEmail={user.email || ''}
+      activeDebts={activeDebts}
+      categories={categories}
+      frequentMerchants={frequentMerchants}
+      merchantCategoriesMap={merchantCategoriesMap}
+    >
+      {children}
+    </AppShell>
   );
 }

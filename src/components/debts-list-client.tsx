@@ -1,571 +1,480 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { crearDeuda, registrarPago } from '@/app/actions/debts';
-import { Debt, DebtType } from '@/types/debt';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-
-import { 
-  Plus, 
-  Search, 
-  CreditCard as CardIcon, 
-  FileText, 
-  Car, 
-  Home as HomeIcon, 
-  CircleDot, 
-  ChevronRight,
-  AlertCircle,
-  Calendar
-} from 'lucide-react';
-
-const DEBT_TYPES: Record<DebtType, { label: string; icon: any; color: string }> = {
-  tarjeta_credito: { label: 'Tarjeta de Crédito', icon: CardIcon, color: 'text-pink-600 bg-pink-500/10 border-pink-500/20 dark:text-pink-400' },
-  prestamo_personal: { label: 'Préstamo Personal', icon: FileText, color: 'text-amber-600 bg-amber-500/10 border-amber-500/20 dark:text-amber-400' },
-  prestamo_auto: { label: 'Crédito Vehicular', icon: Car, color: 'text-blue-600 bg-blue-500/10 border-blue-500/20 dark:text-blue-400' },
-  prestamo_hipotecario: { label: 'Crédito Hipotecario', icon: HomeIcon, color: 'text-emerald-600 bg-emerald-500/10 border-emerald-500/20 dark:text-emerald-400' },
-  otro: { label: 'Otro', icon: CircleDot, color: 'text-purple-600 bg-purple-500/10 border-purple-500/20 dark:text-purple-400' },
-};
+import {
+  CalendarBlank,
+  CaretRight,
+  CheckCircle,
+  MagnifyingGlass,
+  Plus,
+  X,
+} from '@phosphor-icons/react';
+import { guardarConfiguracion } from '@/app/actions/debts';
+import { generatePaymentPlan, prioritizeDebts } from '@/lib/finance';
+import type { Debt, StrategyType, UserSettings } from '@/types/debt';
+import type { Paycheck, RecurringExpense } from '@/types/finance';
+import { SegmentedControl } from '@/components/apple/segmented-control';
+import {
+  DEBT_TYPE_META,
+  DebtFormSheet,
+  DebtPaymentSheet,
+} from '@/components/debts/debt-sheets';
+import { cn } from '@/lib/utils';
 
 interface DebtsListClientProps {
   debts: Debt[];
+  settings?: UserSettings;
+  paychecks?: Paycheck[];
+  recurringExpenses?: RecurringExpense[];
 }
 
-export default function DebtsListClient({ debts }: DebtsListClientProps) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+function formatMoney(value: number, decimals = 2): string {
+  return value.toLocaleString('es-SV', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
 
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
+export default function DebtsListClient({
+  debts,
+  settings,
+  paychecks = [],
+  recurringExpenses = [],
+}: DebtsListClientProps) {
+  const router = useRouter();
+  const [, startStrategyTransition] = useTransition();
+
+  const [strategy, setStrategy] = useState<StrategyType>(
+    settings?.estrategia || 'avalancha'
+  );
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | 'all'>(
+    'active'
+  );
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Quick Payment modal states
-  const [selectedDebtForPayment, setSelectedDebtForPayment] = useState<Debt | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
-  const [paymentNote, setPaymentNote] = useState('');
-
-  const handlePaymentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedDebtForPayment || !paymentAmount || Number(paymentAmount) <= 0) {
-      toast.error('Por favor, ingresa un monto de pago válido.');
-      return;
-    }
-
-    startTransition(async () => {
-      try {
-        await registrarPago(
-          selectedDebtForPayment.id,
-          Number(paymentAmount),
-          paymentDate,
-          paymentNote || null
-        );
-        toast.success('Pago registrado correctamente');
-        setSelectedDebtForPayment(null);
-        setPaymentAmount('');
-        setPaymentNote('');
-        router.refresh();
-      } catch (err: any) {
-        toast.error(err.message || 'Error al registrar el pago');
-      }
-    });
-  };
-
-  // Add Debt Modal States
+  // Sheets
   const [isAddDebtOpen, setIsAddDebtOpen] = useState(false);
-  const [newDebtName, setNewDebtName] = useState('');
-  const [newDebtTipo, setNewDebtTipo] = useState('tarjeta_credito');
-  const [newDebtMonto, setNewDebtMonto] = useState('');
-  const [newDebtTasa, setNewDebtTasa] = useState('');
-  const [newDebtMinimo, setNewDebtMinimo] = useState('');
-  const [newDebtCorte, setNewDebtCorte] = useState('');
-  const [newDebtPago, setNewDebtPago] = useState('');
+  const [paymentDebt, setPaymentDebt] = useState<Debt | null>(null);
 
-  const handleAddDebtSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newDebtName || !newDebtMonto || Number(newDebtMonto) <= 0) {
-      toast.error('Por favor, ingresa los datos mínimos de la deuda.');
-      return;
+  useEffect(() => {
+    if (settings?.estrategia) {
+      setStrategy(settings.estrategia);
     }
-    const formattedValues = {
-      nombre: newDebtName,
-      tipo: newDebtTipo as any,
-      monto_original: Number(newDebtMonto),
-      saldo_actual: Number(newDebtMonto),
-      tasa_interes_anual: Number(newDebtTasa || 0),
-      fecha_corte: newDebtCorte === '' ? null : Number(newDebtCorte),
-      fecha_pago: newDebtPago === '' ? null : Number(newDebtPago),
-      pago_minimo: Number(newDebtMinimo || 0),
-    };
+  }, [settings?.estrategia]);
 
-    startTransition(async () => {
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('nueva') === 'true' || params.get('add-debt') === 'true') {
+        setIsAddDebtOpen(true);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('nueva');
+        url.searchParams.delete('add-debt');
+        window.history.replaceState({}, '', url.pathname);
+      }
+    }
+  }, []);
+
+  const handleStrategyChange = (nextStrategy: StrategyType) => {
+    setStrategy(nextStrategy);
+    startStrategyTransition(async () => {
       try {
-        await crearDeuda(formattedValues);
-        toast.success('Deuda creada correctamente');
-        setIsAddDebtOpen(false);
-        // Reset form
-        setNewDebtName('');
-        setNewDebtTipo('tarjeta_credito');
-        setNewDebtMonto('');
-        setNewDebtTasa('');
-        setNewDebtMinimo('');
-        setNewDebtCorte('');
-        setNewDebtPago('');
+        await guardarConfiguracion({
+          ingreso_mensual: settings?.ingreso_mensual ?? null,
+          excedente_mensual: settings?.excedente_mensual ?? null,
+          estrategia: nextStrategy,
+        });
         router.refresh();
       } catch (err: any) {
-        toast.error(err.message || 'Error al crear la deuda');
+        toast.error(err?.message || 'No se pudo guardar la estrategia');
       }
     });
   };
 
+  const activeDebts = useMemo(
+    () => debts.filter((d) => d.activa && d.saldo_actual > 0),
+    [debts]
+  );
 
-  // Filter logic
-  const filteredDebts = debts.filter(debt => {
-    // Status filter
-    if (statusFilter === 'active' && (!debt.activa || debt.saldo_actual <= 0)) return false;
-    if (statusFilter === 'inactive' && debt.activa && debt.saldo_actual > 0) return false;
+  const totalActiveBalance = activeDebts.reduce(
+    (sum, d) => sum + Number(d.saldo_actual),
+    0
+  );
 
-    // Type filter
-    if (typeFilter !== 'all' && debt.tipo !== typeFilter) return false;
+  // Strategy plans comparison
+  const planAvalancha = useMemo(
+    () => generatePaymentPlan(paychecks, recurringExpenses, debts, 'avalancha'),
+    [paychecks, recurringExpenses, debts]
+  );
+  const planBolaNieve = useMemo(
+    () => generatePaymentPlan(paychecks, recurringExpenses, debts, 'bola_nieve'),
+    [paychecks, recurringExpenses, debts]
+  );
 
-    // Search filter
-    if (searchTerm && !debt.nombre.toLowerCase().includes(searchTerm.toLowerCase())) return false;
+  const activePriority = useMemo(
+    () => prioritizeDebts(activeDebts, strategy),
+    [activeDebts, strategy]
+  );
 
-    return true;
-  });
+  const priorityOrderMap = useMemo(() => {
+    const map = new Map<string, number>();
+    activePriority.sortedDebts.forEach((d, idx) => map.set(d.id, idx));
+    return map;
+  }, [activePriority.sortedDebts]);
+
+  const activePlan = strategy === 'avalancha' ? planAvalancha : planBolaNieve;
+  const planItemMap = useMemo(() => {
+    const map = new Map<string, number>();
+    activePlan.items.forEach((item) => map.set(item.debtId, item.totalPayment));
+    return map;
+  }, [activePlan.items]);
+
+  const topPriorityDebt = activePriority.sortedDebts[0] || null;
+  const monthsAvalancha = planAvalancha.projectedDebtFreeMonths;
+  const monthsBolaNieve = planBolaNieve.projectedDebtFreeMonths;
+  const currentMonths =
+    strategy === 'avalancha' ? monthsAvalancha : monthsBolaNieve;
+  const otherMonths =
+    strategy === 'avalancha' ? monthsBolaNieve : monthsAvalancha;
+  const monthsDelta =
+    Number.isFinite(currentMonths) && Number.isFinite(otherMonths)
+      ? otherMonths - currentMonths
+      : 0;
+
+  // Filtered & sorted list
+  const filteredDebts = useMemo(() => {
+    const matching = debts.filter((debt) => {
+      const isActive = debt.activa && debt.saldo_actual > 0;
+      if (statusFilter === 'active' && !isActive) return false;
+      if (statusFilter === 'inactive' && isActive) return false;
+      if (typeFilter !== 'all' && debt.tipo !== typeFilter) return false;
+      if (
+        searchTerm &&
+        !debt.nombre.toLowerCase().includes(searchTerm.toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (statusFilter === 'active') {
+      return [...matching].sort(
+        (a, b) =>
+          (priorityOrderMap.get(a.id) ?? 999) -
+          (priorityOrderMap.get(b.id) ?? 999)
+      );
+    }
+
+    return matching;
+  }, [debts, statusFilter, typeFilter, searchTerm, priorityOrderMap]);
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-6">
+      {/* ── Header ── */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-foreground font-sans">Mis Deudas</h1>
-          <p className="text-sm text-muted-foreground font-medium">
-            Administra tus créditos y revisa su estado actual.
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground text-display">
+            Deudas
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1 text-numeric">
+            {activeDebts.length}{' '}
+            {activeDebts.length === 1 ? 'crédito activo' : 'créditos activos'} ·
+            Saldo total: ${formatMoney(totalActiveBalance)}
           </p>
         </div>
-        <Button 
+
+        <button
+          type="button"
           onClick={() => setIsAddDebtOpen(true)}
-          className="bg-blue-600 text-white hover:bg-blue-700 hover:opacity-95 font-bold shadow-md cursor-pointer rounded-xl px-5 h-10 transition-all flex items-center gap-1.5 border-none btn-elastic active:scale-95"
+          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer self-start sm:self-auto"
         >
-          <Plus className="h-4 w-4" />
-          Nueva Deuda
-        </Button>
+          <Plus weight="bold" className="h-4 w-4" />
+          <span>Nueva deuda</span>
+        </button>
       </div>
 
-      {/* Filters bar */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between glass-card p-4 rounded-[20px] shadow-sm">
-        {/* Status Tabs */}
-        <div className="bg-gray-100 p-1.5 rounded-full flex gap-1 items-center border border-gray-200/50 w-full md:w-auto overflow-x-auto select-none">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('active')}
-            className={`flex-1 md:flex-none px-6 py-2 rounded-full text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap min-w-[100px] btn-elastic active:scale-95 ${
-              statusFilter === 'active'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-900 bg-transparent'
-            }`}
-          >
-            Activas
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('inactive')}
-            className={`flex-1 md:flex-none px-6 py-2 rounded-full text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap min-w-[100px] btn-elastic active:scale-95 ${
-              statusFilter === 'inactive'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-900 bg-transparent'
-            }`}
-          >
-            Liquidadas
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`flex-1 md:flex-none px-6 py-2 rounded-full text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap min-w-[100px] btn-elastic active:scale-95 ${
-              statusFilter === 'all'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-900 bg-transparent'
-            }`}
-          >
-            Todas
-          </button>
-        </div>
+      {/* ── Strategy Comparison Bar ── */}
+      {activeDebts.length > 0 && (
+        <section className="apple-frost-hero p-4 sm:p-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs font-medium text-muted-foreground">
+              Estrategia de amortización
+            </p>
+            <p className="text-sm text-foreground leading-relaxed">
+              {topPriorityDebt ? (
+                <>
+                  Con{' '}
+                  <strong className="font-semibold">
+                    {strategy === 'avalancha' ? 'Avalancha' : 'Bola de Nieve'}
+                  </strong>{' '}
+                  atacas primero{' '}
+                  <strong className="font-semibold">{topPriorityDebt.nombre}</strong>{' '}
+                  ({topPriorityDebt.tasa_interes_anual}% anual).
+                  {Number.isFinite(currentMonths) && currentMonths > 0 && (
+                    <span className="text-muted-foreground text-numeric">
+                      {' '}
+                      Tiempo estimado: ~{currentMonths}{' '}
+                      {currentMonths === 1 ? 'mes' : 'meses'}
+                      {monthsDelta > 0
+                        ? ` (${monthsDelta} ${
+                            monthsDelta === 1 ? 'mes' : 'meses'
+                          } antes que ${
+                            strategy === 'avalancha'
+                              ? 'Bola de Nieve'
+                              : 'Avalancha'
+                          })`
+                        : ''}
+                      .
+                    </span>
+                  )}
+                </>
+              ) : (
+                'Elige cómo ordenar tus pagos.'
+              )}
+            </p>
+          </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center w-full md:w-auto">
-          {/* Search Input */}
-          <div className="relative flex-1 sm:w-60">
-            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
+          <SegmentedControl<StrategyType>
+            layoutId="debts-strategy"
+            ariaLabel="Seleccionar estrategia"
+            value={strategy}
+            onChange={handleStrategyChange}
+            options={[
+              { value: 'avalancha', label: 'Avalancha' },
+              { value: 'bola_nieve', label: 'Bola de Nieve' },
+            ]}
+          />
+        </section>
+      )}
+
+      {/* ── Filters Bar ── */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <SegmentedControl<'active' | 'inactive' | 'all'>
+          layoutId="debts-status"
+          ariaLabel="Estado de deudas"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: 'active', label: 'Activas' },
+            { value: 'inactive', label: 'Liquidadas' },
+            { value: 'all', label: 'Todas' },
+          ]}
+        />
+
+        <div className="flex flex-col sm:flex-row gap-2.5 w-full md:w-auto">
+          <div className="relative flex-1 sm:w-56">
+            <MagnifyingGlass className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <input
               type="text"
-              placeholder="Buscar por nombre..."
+              placeholder="Buscar deuda..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full h-10 rounded-xl border border-input bg-background py-2 pl-10 pr-4 text-xs text-foreground placeholder-zinc-450 focus:outline-none input-ios-focus transition-all"
+              className="h-10 w-full pl-9 pr-8 text-sm"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                aria-label="Limpiar búsqueda"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
-          {/* Type Select */}
-          <Select value={typeFilter} onValueChange={(val) => setTypeFilter(val || 'all')}>
-            <SelectTrigger className="border border-input bg-background text-xs w-full sm:w-48 text-foreground rounded-xl h-10 px-3 input-ios-focus">
-              <SelectValue placeholder="Tipo de deuda" />
-            </SelectTrigger>
-            <SelectContent className="border border-zinc-200 dark:border-zinc-850 bg-card text-foreground rounded-xl">
-              <SelectItem value="all" className="text-xs cursor-pointer">Todos los tipos</SelectItem>
-              <SelectItem value="tarjeta_credito" className="text-xs cursor-pointer">Tarjeta de Crédito</SelectItem>
-              <SelectItem value="prestamo_personal" className="text-xs cursor-pointer">Préstamo Personal</SelectItem>
-              <SelectItem value="prestamo_auto" className="text-xs cursor-pointer">Crédito Vehicular</SelectItem>
-              <SelectItem value="prestamo_hipotecario" className="text-xs cursor-pointer">Crédito Hipotecario</SelectItem>
-              <SelectItem value="otro" className="text-xs cursor-pointer">Otro tipo</SelectItem>
-            </SelectContent>
-          </Select>
+          <select
+            aria-label="Filtrar por tipo de deuda"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="h-10 px-3 text-sm sm:w-48"
+          >
+            <option value="all">Todos los tipos</option>
+            <option value="tarjeta_credito">Tarjeta de crédito</option>
+            <option value="prestamo_personal">Préstamo personal</option>
+            <option value="prestamo_auto">Crédito vehicular</option>
+            <option value="prestamo_hipotecario">Crédito hipotecario</option>
+            <option value="otro">Otro</option>
+          </select>
         </div>
       </div>
 
-      {/* Grid List */}
-      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-        {filteredDebts.length === 0 ? (
-          <div className="col-span-full py-16 text-center">
-            <AlertCircle className="h-8 w-8 text-zinc-400 dark:text-zinc-650 mx-auto mb-3" />
-            <p className="text-sm font-bold text-foreground">No se encontraron deudas</p>
-            <p className="text-xs text-muted-foreground mt-1">Intenta ajustando los filtros o el buscador.</p>
+      {/* ── Debts Grid ── */}
+      {filteredDebts.length === 0 ? (
+        <div className="apple-frost p-12 text-center space-y-3">
+          <CheckCircle weight="duotone" className="h-9 w-9 text-muted-foreground mx-auto" />
+          <div className="space-y-1">
+            <p className="text-base font-semibold text-foreground">
+              No hay deudas para mostrar
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {debts.length === 0
+                ? 'Registra tu primera tarjeta o préstamo para comenzar.'
+                : 'Ajusta los filtros o el término de búsqueda.'}
+            </p>
           </div>
-        ) : (
-          filteredDebts.map(debt => {
-            const typeInfo = DEBT_TYPES[debt.tipo] || DEBT_TYPES.otro;
-            const Icon = typeInfo.icon;
-            
-            // Calculate repayment progress percentage
-            const percentagePaid = debt.monto_original > 0 
-              ? Math.max(0, Math.min(100, Math.round(((debt.monto_original - debt.saldo_actual) / debt.monto_original) * 100))) 
-              : 0;
-
-            const isDebtLiquidated = debt.saldo_actual <= 0 || !debt.activa;
+          {debts.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setIsAddDebtOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground apple-press cursor-pointer"
+            >
+              <Plus weight="bold" className="h-3.5 w-3.5" />
+              Nueva deuda
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredDebts.map((debt) => {
+            const meta = DEBT_TYPE_META[debt.tipo] || DEBT_TYPE_META.otro;
+            const Icon = meta.icon;
+            const isLiquidated = debt.saldo_actual <= 0 || !debt.activa;
+            const priorityRank = priorityOrderMap.get(debt.id);
+            const isTarget = !isLiquidated && priorityRank === 0;
+            const paidPct =
+              debt.monto_original > 0
+                ? Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      Math.round(
+                        ((debt.monto_original - debt.saldo_actual) /
+                          debt.monto_original) *
+                          100
+                      )
+                    )
+                  )
+                : 0;
 
             return (
-              <div 
-                key={debt.id} 
-                className="bg-white/80 backdrop-blur-md border border-white/50 shadow-md hover:shadow-xl hover:scale-[1.01] transition-all duration-300 group relative overflow-hidden flex flex-col justify-between rounded-2xl"
+              <div
+                key={debt.id}
+                className={cn(
+                  'p-5 flex flex-col justify-between gap-4',
+                  isTarget ? 'apple-frost-hero' : 'apple-frost'
+                )}
               >
-                <div className="p-6 space-y-4 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-bold border uppercase tracking-wider ${typeInfo.color}`}>
-                      <Icon className="h-3 w-3" />
-                      {typeInfo.label}
+                <div className="space-y-4">
+                  {/* Top Badges */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium',
+                        meta.colorClass
+                      )}
+                    >
+                      <Icon weight="duotone" className="h-3.5 w-3.5" />
+                      {meta.shortLabel}
                     </span>
-                    {isDebtLiquidated ? (
-                      <Badge className="bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 text-[9px] font-bold py-0.5 px-2 rounded-full uppercase tracking-wider">
-                        Liquidada
-                      </Badge>
-                    ) : debt.fecha_pago ? (
-                      <span className="inline-flex items-center gap-1 text-[9px] text-slate-500 font-bold bg-slate-100/50 px-2 py-0.5 rounded-md border border-slate-200/40">
-                        <Calendar className="h-2.5 w-2.5 text-slate-400" />
-                        Pago: Día {debt.fecha_pago}
-                      </span>
-                    ) : null}
+
+                    <div className="flex items-center gap-1.5">
+                      {isTarget && (
+                        <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                          #1 Prioridad
+                        </span>
+                      )}
+                      {isLiquidated ? (
+                        <span className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-success">
+                          Liquidada
+                        </span>
+                      ) : debt.fecha_pago ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          <CalendarBlank className="h-3 w-3" />
+                          Día {debt.fecha_pago}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <Link href={`/deudas/${debt.id}`} className="text-lg font-black text-slate-900 hover:text-blue-600 transition-colors block truncate font-sans">
+                  {/* Title & APR */}
+                  <div>
+                    <Link
+                      href={`/deudas/${debt.id}`}
+                      className="text-base font-semibold text-foreground hover:text-primary transition-colors block truncate"
+                    >
                       {debt.nombre}
                     </Link>
-                    <p className="text-xs text-slate-455 font-bold">Tasa de interés: {debt.tasa_interes_anual}%</p>
+                    <p className="text-xs text-muted-foreground mt-0.5 text-numeric">
+                      {debt.tasa_interes_anual}% anual · Mínimo $
+                      {formatMoney(Number(debt.pago_minimo || 0))}
+                    </p>
                   </div>
 
-                  {/* Horizontal visual progress bar */}
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between items-center text-[10px] font-bold text-slate-700">
-                      <span>Progreso de Pago</span>
-                      <span className="text-blue-600 font-extrabold">{percentagePaid}%</span>
-                    </div>
-                    <div className="w-full bg-gray-200/40 rounded-full h-2 overflow-hidden border border-gray-200/10">
-                      <div 
-                        className="bg-emerald-500 h-full rounded-full transition-all duration-500" 
-                        style={{ width: `${percentagePaid}%` }}
+                  {/* Balance */}
+                  <div>
+                    <p className="text-2xl font-bold text-foreground text-numeric">
+                      ${formatMoney(Number(debt.saldo_actual))}
+                    </p>
+                    <p className="text-xs text-muted-foreground text-numeric mt-0.5">
+                      de ${formatMoney(Number(debt.monto_original))} originales
+                    </p>
+                  </div>
+
+                  {/* Progress */}
+                  <div className="space-y-1.5">
+                    <div className="h-1.5 w-full rounded-full bg-surface-secondary overflow-hidden">
+                      <div
+                        style={{ width: `${paidPct}%` }}
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-500"
                       />
                     </div>
-                    <div className="flex justify-between text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-                      <span>Pagado: ${(debt.monto_original - debt.saldo_actual).toLocaleString('es-SV', { minimumFractionDigits: 2 })}</span>
-                      <span>Restante: ${debt.saldo_actual.toLocaleString('es-SV', { minimumFractionDigits: 2 })}</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4 border-t border-zinc-200/50 pt-3">
-                    <div>
-                      <p className="text-[9px] uppercase font-bold tracking-wider text-slate-400">Saldo actual</p>
-                      <p className="text-base font-black text-slate-900 mt-0.5">
-                        ${debt.saldo_actual.toLocaleString('es-SV', { minimumFractionDigits: 2 })}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] uppercase font-bold tracking-wider text-slate-400">Monto original</p>
-                      <p className="text-sm font-semibold text-slate-500 mt-0.5">
-                        ${debt.monto_original.toLocaleString('es-SV', { minimumFractionDigits: 2 })}
-                      </p>
+                    <div className="flex items-center justify-between text-xs text-muted-foreground text-numeric">
+                      <span>{paidPct}% pagado</span>
+                      <span>
+                        -${formatMoney(Math.max(0, debt.monto_original - debt.saldo_actual), 0)}
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="border-t border-zinc-200/40 bg-slate-50/20 px-6 py-4 flex items-center justify-between gap-2">
-                  <div className="flex gap-3">
-                    <Link href={`/deudas/${debt.id}?editar=true`} className="text-xs font-bold text-slate-500 hover:text-slate-950 transition-colors select-none">
-                      Editar
-                    </Link>
-                    <Link href={`/deudas/${debt.id}`} className="text-xs font-bold text-slate-500 hover:text-slate-950 transition-colors select-none">
-                      Detalles
-                    </Link>
-                  </div>
-                  {!isDebtLiquidated && (
+                {/* Footer Actions */}
+                <div className="pt-3 border-t border-border flex items-center justify-between gap-2">
+                  <Link
+                    href={`/deudas/${debt.id}`}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <span>Ver detalle y simulador</span>
+                    <CaretRight weight="bold" className="h-3.5 w-3.5" />
+                  </Link>
+
+                  {!isLiquidated && (
                     <button
                       type="button"
-                      onClick={() => setSelectedDebtForPayment(debt)}
-                      className="text-[10px] font-bold bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl cursor-pointer shadow-sm hover:shadow-md transition-all border-none select-none"
+                      onClick={() => setPaymentDebt(debt)}
+                      className="h-8 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer"
                     >
-                      Abonar Pago
+                      Abonar
                     </button>
                   )}
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
-
-      {/* ── Add Debt modal ─────────────────────────────────────────── */}
-      <div className={`modal ${isAddDebtOpen ? 'modal-open' : ''}`} role="dialog">
-        <div className="modal-box bg-white/70 backdrop-blur-md border border-white/40 shadow-2xl p-6 rounded-2xl">
-          <h3 className="text-base font-bold text-gray-950">Nueva Deuda</h3>
-          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-            Ingresa los datos esenciales para registrar tu crédito.
-          </p>
-
-          <form onSubmit={handleAddDebtSubmit} className="mt-5 space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="new_nombre" className="text-xs font-bold text-gray-700">
-                Nombre de la Deuda
-              </label>
-              <input
-                id="new_nombre"
-                type="text"
-                required
-                placeholder="Ej: Tarjeta AMEX"
-                value={newDebtName}
-                onChange={e => setNewDebtName(e.target.value)}
-                disabled={isPending}
-                className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="new_tipo" className="text-xs font-bold text-gray-700">
-                Tipo de Crédito
-              </label>
-              <select
-                id="new_tipo"
-                value={newDebtTipo}
-                onChange={e => setNewDebtTipo(e.target.value)}
-                disabled={isPending}
-                className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all cursor-pointer font-medium"
-              >
-                <option value="tarjeta_credito">Tarjeta de Crédito</option>
-                <option value="prestamo_personal">Préstamo Personal</option>
-                <option value="prestamo_auto">Crédito Vehicular</option>
-                <option value="prestamo_hipotecario">Crédito Hipotecario</option>
-                <option value="otro">Otro tipo de deuda</option>
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="new_monto" className="text-xs font-bold text-gray-700">
-                Monto de la Deuda
-              </label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-bold">$</span>
-                <input
-                  id="new_monto"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  placeholder="0.00"
-                  value={newDebtMonto}
-                  onChange={e => setNewDebtMonto(e.target.value)}
-                  disabled={isPending}
-                  className="pl-7 h-10 rounded-xl border border-gray-250/50 bg-white/40 pr-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all font-bold"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="new_tasa" className="text-xs font-bold text-gray-700">
-                  Tasa Interés Anual (%)
-                </label>
-                <input
-                  id="new_tasa"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={newDebtTasa}
-                  onChange={e => setNewDebtTasa(e.target.value)}
-                  disabled={isPending}
-                  className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="new_minimo" className="text-xs font-bold text-gray-700">
-                  Pago Mínimo
-                </label>
-                <input
-                  id="new_minimo"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={newDebtMinimo}
-                  onChange={e => setNewDebtMinimo(e.target.value)}
-                  disabled={isPending}
-                  className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="new_corte" className="text-xs font-bold text-gray-700">
-                  Día de Corte (1-31)
-                </label>
-                <input
-                  id="new_corte"
-                  type="number"
-                  min="1"
-                  max="31"
-                  placeholder="Ej: 18"
-                  value={newDebtCorte}
-                  onChange={e => setNewDebtCorte(e.target.value)}
-                  disabled={isPending}
-                  className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="new_pago" className="text-xs font-bold text-gray-700">
-                  Día de Pago (1-31)
-                </label>
-                <input
-                  id="new_pago"
-                  type="number"
-                  min="1"
-                  max="31"
-                  placeholder="Ej: 10"
-                  value={newDebtPago}
-                  onChange={e => setNewDebtPago(e.target.value)}
-                  disabled={isPending}
-                  className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsAddDebtOpen(false)}
-                disabled={isPending}
-                className="flex-1 h-10 rounded-xl border border-gray-250/50 bg-white/30 text-sm font-semibold text-slate-700 hover:bg-white/60 hover:text-slate-900 transition-all cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={isPending}
-                className="flex-1 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 hover:opacity-95 text-white text-sm font-semibold transition-all cursor-pointer border-none"
-              >
-                {isPending ? 'Guardando...' : 'Crear Deuda'}
-              </button>
-            </div>
-          </form>
+          })}
         </div>
+      )}
 
-        <div className="modal-backdrop" onClick={() => setIsAddDebtOpen(false)}>
-          <button type="button" className="cursor-default">close</button>
-        </div>
-      </div>
+      {/* ── Sheets ── */}
+      <DebtFormSheet
+        open={isAddDebtOpen}
+        onOpenChange={setIsAddDebtOpen}
+        mode="create"
+      />
 
-      {/* ── Frosted Quick Payment modal ─────────────────────────────────────────── */}
-      <div className={`modal ${selectedDebtForPayment ? 'modal-open' : ''}`} role="dialog">
-        <div className="modal-box bg-white/70 backdrop-blur-md border border-white/40 shadow-2xl p-6 rounded-2xl max-w-sm">
-          <h3 className="text-lg font-bold text-gray-950">Registrar Pago a Deuda</h3>
-          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-            Registra un abono para reducir el saldo restante de <strong>{selectedDebtForPayment?.nombre}</strong>.
-          </p>
-          <form onSubmit={handlePaymentSubmit} className="mt-5 space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="modal_pay_monto" className="text-xs font-bold text-gray-700">Monto del Abono</label>
-              <input
-                id="modal_pay_monto"
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                placeholder="0.00"
-                value={paymentAmount}
-                onChange={(e) => setPaymentAmount(e.target.value)}
-                disabled={isPending}
-                className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="modal_pay_fecha" className="text-xs font-bold text-gray-700">Fecha de Pago</label>
-              <input
-                id="modal_pay_fecha"
-                type="date"
-                required
-                value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
-                disabled={isPending}
-                className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="modal_pay_nota" className="text-xs font-bold text-gray-700">Nota (Opcional)</label>
-              <input
-                id="modal_pay_nota"
-                type="text"
-                placeholder="Ej: Abono quincenal"
-                value={paymentNote}
-                onChange={(e) => setPaymentNote(e.target.value)}
-                disabled={isPending}
-                className="h-10 rounded-xl border border-gray-250/50 bg-white/40 px-3 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-full transition-all"
-              />
-            </div>
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSelectedDebtForPayment(null)}
-                disabled={isPending}
-                className="flex-1 h-10 rounded-xl border border-gray-250/50 bg-white/30 text-sm font-semibold text-slate-700 hover:bg-white/60 hover:text-slate-900 transition-all cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={isPending}
-                className="flex-1 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 hover:opacity-95 text-white text-sm font-semibold transition-all cursor-pointer border-none"
-              >
-                Confirmar
-              </button>
-            </div>
-          </form>
-        </div>
-        <div className="modal-backdrop" onClick={() => setSelectedDebtForPayment(null)}>
-          <button type="button" className="cursor-default">close</button>
-        </div>
-      </div>
+      <DebtPaymentSheet
+        open={Boolean(paymentDebt)}
+        onOpenChange={(open) => {
+          if (!open) setPaymentDebt(null);
+        }}
+        debt={paymentDebt}
+        suggestedAmount={
+          paymentDebt ? planItemMap.get(paymentDebt.id) : undefined
+        }
+      />
     </div>
   );
 }

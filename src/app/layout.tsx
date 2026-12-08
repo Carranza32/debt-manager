@@ -1,47 +1,48 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Inter, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
+import { Providers } from "@/components/providers";
 import "./globals.css";
-
-const plusJakartaSans = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-});
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-});
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: "DeudZero — Controla tus Deudas y Gastos",
-  description: "Toma el control de tus finanzas personales y liquida tus deudas rápidamente con Inteligencia Artificial.",
+  description:
+    "Toma el control de tus finanzas personales y liquida tus deudas con claridad y control de flujo de caja.",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "DeudZero",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#09090b",
+  colorScheme: "light dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F5F5F7" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
+  ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
+
+const accentInitScript = `
+(function(){
+  try {
+    var a = localStorage.getItem('deudzero-accent');
+    var valid = ['emerald','titanium','teal','indigo','amber'];
+    document.documentElement.dataset.accent = valid.indexOf(a) !== -1 ? a : 'emerald';
+  } catch (e) {
+    document.documentElement.dataset.accent = 'emerald';
+  }
+})();
+`;
 
 export default function RootLayout({
   children,
@@ -51,11 +52,17 @@ export default function RootLayout({
   return (
     <html
       lang="es"
-      className={`${plusJakartaSans.variable} ${inter.variable} ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${inter.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-zinc-50 text-zinc-900">
-        {children}
-        <Toaster position="top-center" richColors closeButton />
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: accentInitScript }} />
+      </head>
+      <body className="min-h-full bg-background text-foreground font-sans antialiased">
+        <Providers>
+          {children}
+          <Toaster position="top-center" richColors closeButton />
+        </Providers>
       </body>
     </html>
   );

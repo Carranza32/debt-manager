@@ -1,213 +1,455 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Paycheck, PaycheckFrequency } from '@/types/finance';
-import { crearQuincena, actualizarQuincena, eliminarQuincena } from '@/app/actions/paychecks';
-import { Plus, Wallet, Trash2, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useState, useTransition } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import {
+  ArrowLeft,
+  CheckCircle,
+  PauseCircle,
+  PencilSimple,
+  Plus,
+  Trash,
+  Wallet,
+} from '@phosphor-icons/react';
+import {
+  actualizarQuincena,
+  crearQuincena,
+  eliminarQuincena,
+} from '@/app/actions/paychecks';
+import type { Paycheck, PaycheckFrequency } from '@/types/finance';
+import { AppleSheet } from '@/components/apple/sheet';
+import { ConfirmDialog } from '@/components/apple/confirm-dialog';
+import { cn } from '@/lib/utils';
 
-interface Props {
+interface IngresosClientProps {
   initialPaychecks: Paycheck[];
+  embedded?: boolean;
 }
 
-export function IngresosClient({ initialPaychecks }: Props) {
-  const [paychecks, setPaychecks] = useState<Paycheck[]>(initialPaychecks);
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+const FREQUENCY_LABEL: Record<PaycheckFrequency, string> = {
+  quincenal: 'Quincenal',
+  mensual: 'Mensual',
+  semanal: 'Semanal',
+  unico: 'Pago único',
+};
 
+function formatMoney(value: number): string {
+  return value.toLocaleString('es-SV', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+export function IngresosClient({
+  initialPaychecks,
+  embedded = false,
+}: IngresosClientProps) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [paychecks, setPaychecks] = useState<Paycheck[]>(initialPaychecks);
+
+  useEffect(() => {
+    setPaychecks(initialPaychecks);
+  }, [initialPaychecks]);
+
+  // Create / Edit Sheet state
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<Paycheck | null>(null);
   const [nombre, setNombre] = useState('');
   const [monto, setMonto] = useState('');
   const [diaPago, setDiaPago] = useState('15');
   const [frecuencia, setFrecuencia] = useState<PaycheckFrequency>('quincenal');
 
-  async function handleSubmit(e: React.FormEvent) {
+  // Confirm delete state
+  const [deleteTarget, setDeleteTarget] = useState<Paycheck | null>(null);
+
+  const openCreate = () => {
+    setEditingItem(null);
+    setNombre('');
+    setMonto('');
+    setDiaPago('15');
+    setFrecuencia('quincenal');
+    setSheetOpen(true);
+  };
+
+  const openEdit = (item: Paycheck) => {
+    setEditingItem(item);
+    setNombre(item.nombre);
+    setMonto(String(item.monto));
+    setDiaPago(String(item.dia_pago));
+    setFrecuencia(item.frecuencia);
+    setSheetOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nombre || !monto) {
-      toast.error('Por favor completa todos los campos.');
+    if (!nombre.trim() || !monto || Number(monto) <= 0) {
+      toast.error('Ingresa el nombre y un monto válido.');
       return;
     }
 
-    setLoading(true);
-    try {
-      await crearQuincena({
-        nombre,
-        monto: parseFloat(monto),
-        dia_pago: parseInt(diaPago, 10),
-        frecuencia,
-      });
-      toast.success('Ingreso/Quincena agregada con éxito');
-      setNombre('');
-      setMonto('');
-      setIsFormOpen(false);
-    } catch (err: any) {
-      toast.error(err.message || 'Error al guardar');
-    } finally {
-      setLoading(false);
-    }
-  }
+    startTransition(async () => {
+      try {
+        if (editingItem) {
+          await actualizarQuincena(editingItem.id, {
+            nombre: nombre.trim(),
+            monto: Number(monto),
+            dia_pago: parseInt(diaPago, 10) || 15,
+            frecuencia,
+            activa: editingItem.activa,
+          });
+          toast.success('Ingreso actualizado');
+        } else {
+          await crearQuincena({
+            nombre: nombre.trim(),
+            monto: Number(monto),
+            dia_pago: parseInt(diaPago, 10) || 15,
+            frecuencia,
+          });
+          toast.success('Ingreso agregado');
+        }
+        setSheetOpen(false);
+        router.refresh();
+      } catch (err: any) {
+        toast.error(err?.message || 'Error al guardar ingreso');
+      }
+    });
+  };
 
-  async function handleDelete(id: string) {
-    if (!confirm('¿Seguro que deseas eliminar este ingreso?')) return;
-    try {
-      await eliminarQuincena(id);
-      setPaychecks(prev => prev.filter(p => p.id !== id));
-      toast.success('Ingreso eliminado');
-    } catch (err: any) {
-      toast.error(err.message || 'Error al eliminar');
-    }
-  }
+  const handleToggleActive = (item: Paycheck) => {
+    startTransition(async () => {
+      try {
+        const nextActive = !item.activa;
+        setPaychecks((prev) =>
+          prev.map((p) => (p.id === item.id ? { ...p, activa: nextActive } : p))
+        );
+        await actualizarQuincena(item.id, {
+          nombre: item.nombre,
+          monto: Number(item.monto),
+          dia_pago: item.dia_pago,
+          frecuencia: item.frecuencia,
+          activa: nextActive,
+        });
+        toast.success(nextActive ? 'Ingreso activado' : 'Ingreso pausado');
+        router.refresh();
+      } catch (err: any) {
+        setPaychecks(initialPaychecks);
+        toast.error(err?.message || 'Error al actualizar estado');
+      }
+    });
+  };
 
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    startTransition(async () => {
+      try {
+        await eliminarQuincena(deleteTarget.id);
+        setPaychecks((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+        toast.success('Ingreso eliminado');
+        setDeleteTarget(null);
+        router.refresh();
+      } catch (err: any) {
+        toast.error(err?.message || 'Error al eliminar');
+      }
+    });
+  };
+
+  const activeCount = paychecks.filter((p) => p.activa).length;
   const totalMonthlyIncome = paychecks
-    .filter(p => p.activa)
+    .filter((p) => p.activa)
     .reduce((sum, p) => {
-      if (p.frecuencia === 'quincenal') return sum + p.monto * 2;
-      if (p.frecuencia === 'semanal') return sum + p.monto * 4;
-      return sum + p.monto;
+      if (p.frecuencia === 'quincenal') return sum + Number(p.monto) * 2;
+      if (p.frecuencia === 'semanal') return sum + Number(p.monto) * 4;
+      return sum + Number(p.monto);
     }, 0);
 
   return (
-    <div className="space-y-6 pb-24">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Ingresos & Quincenas</h1>
-          <p className="text-sm text-slate-500">Configura tus entradas de dinero periódicas</p>
+    <div className="space-y-5">
+      {!embedded && (
+        <div className="space-y-3">
+          <Link
+            href="/gastos?tab=ingresos"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Volver a Flujo</span>
+          </Link>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-foreground text-display">
+                Ingresos y quincenas
+              </h1>
+              <p className="text-sm text-muted-foreground mt-1">
+                Configura tus entradas de dinero para calcular tu liquidez real.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Nuevo ingreso</span>
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => setIsFormOpen(!isFormOpen)}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium text-sm rounded-xl shadow-sm transition-all"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Nuevo Ingreso</span>
-        </button>
-      </div>
+      )}
 
       {/* Summary Card */}
-      <div className="p-5 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl text-white shadow-md flex items-center justify-between">
+      <div className="apple-frost-hero p-5 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <span className="text-xs font-medium uppercase tracking-wider text-blue-100">Ingreso Total Estimado (Mensual)</span>
-          <p className="text-3xl font-extrabold mt-1">${totalMonthlyIncome.toLocaleString('es-SV', { minimumFractionDigits: 2 })}</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            Ingreso mensual estimado ({activeCount}{' '}
+            {activeCount === 1 ? 'fuente activa' : 'fuentes activas'})
+          </p>
+          <p className="text-3xl font-bold text-foreground text-display text-numeric mt-1">
+            ${formatMoney(totalMonthlyIncome)}
+          </p>
         </div>
-        <div className="p-3 bg-white/10 backdrop-blur-md rounded-xl">
-          <Wallet className="h-8 w-8 text-white" />
-        </div>
+
+        {embedded && (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer self-start sm:self-auto"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Nuevo ingreso</span>
+          </button>
+        )}
       </div>
 
-      {/* Form */}
-      {isFormOpen && (
-        <form onSubmit={handleSubmit} className="p-5 bg-white rounded-2xl border border-slate-200 shadow-sm space-y-4">
-          <h3 className="font-semibold text-slate-900 text-base">Agregar nuevo ingreso</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Nombre / Fuente</label>
-              <input
-                type="text"
-                placeholder="ej. Salario Empresa X"
-                value={nombre}
-                onChange={e => setNombre(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+      {/* Paychecks List */}
+      {paychecks.length === 0 ? (
+        <div className="apple-frost p-10 text-center space-y-3">
+          <Wallet weight="duotone" className="h-8 w-8 text-muted-foreground mx-auto" />
+          <div className="space-y-1">
+            <p className="text-base font-semibold text-foreground">
+              Sin ingresos registrados
+            </p>
+            <p className="text-xs text-muted-foreground max-w-xs mx-auto">
+              Agrega tu salario quincenal, mensual o ingresos extra para proyectar cuánto puedes abonar a tus deudas.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground apple-press cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Agregar primer ingreso
+          </button>
+        </div>
+      ) : (
+        <div className="apple-frost divide-y divide-border overflow-hidden">
+          {paychecks.map((p) => (
+            <div
+              key={p.id}
+              className={cn(
+                'p-4 sm:px-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between transition-opacity',
+                !p.activa && 'opacity-55'
+              )}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => handleToggleActive(p)}
+                  disabled={isPending}
+                  title={p.activa ? 'Pausar ingreso' : 'Activar ingreso'}
+                  aria-label={p.activa ? 'Pausar ingreso' : 'Activar ingreso'}
+                  className={cn(
+                    'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl apple-press cursor-pointer',
+                    p.activa
+                      ? 'bg-emerald-500/12 text-success'
+                      : 'bg-surface-secondary text-muted-foreground'
+                  )}
+                >
+                  {p.activa ? (
+                    <CheckCircle weight="duotone" className="h-4.5 w-4.5" />
+                  ) : (
+                    <PauseCircle weight="duotone" className="h-4.5 w-4.5" />
+                  )}
+                </button>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-foreground truncate">
+                      {p.nombre}
+                    </span>
+                    <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {FREQUENCY_LABEL[p.frecuencia]}
+                    </span>
+                    {!p.activa && (
+                      <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        Pausado
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Día de cobro: {p.dia_pago}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-end gap-3 pl-12 sm:pl-0">
+                <span className="text-base font-semibold text-foreground text-numeric">
+                  ${formatMoney(Number(p.monto))}
+                </span>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(p)}
+                    aria-label={`Editar ${p.nombre}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface-secondary apple-press cursor-pointer"
+                  >
+                    <PencilSimple className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(p)}
+                    aria-label={`Eliminar ${p.nombre}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 apple-press cursor-pointer"
+                  >
+                    <Trash className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Monto ($)</label>
+          ))}
+        </div>
+      )}
+
+      {/* Create / Edit Sheet */}
+      <AppleSheet
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        title={editingItem ? 'Editar ingreso' : 'Nuevo ingreso'}
+        description="Registra tus quincenas, salario o pagos puntuales."
+        maxWidth="sm"
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="paycheck-name"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              Nombre o fuente
+            </label>
+            <input
+              id="paycheck-name"
+              type="text"
+              required
+              placeholder="Ej. Salario quincenal"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              disabled={isPending}
+              className="h-10 w-full px-3 text-sm"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="paycheck-amount"
+              className="text-xs font-medium text-muted-foreground"
+            >
+              Monto ($)
+            </label>
+            <input
+              id="paycheck-amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              placeholder="0.00"
+              value={monto}
+              onChange={(e) => setMonto(e.target.value)}
+              disabled={isPending}
+              className="h-11 w-full px-3 text-lg font-semibold text-numeric"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="paycheck-day"
+                className="text-xs font-medium text-muted-foreground"
+              >
+                Día de pago (1-31)
+              </label>
               <input
-                type="number"
-                step="0.01"
-                placeholder="ej. 900.00"
-                value={monto}
-                onChange={e => setMonto(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Día de Pago (1-31)</label>
-              <input
+                id="paycheck-day"
                 type="number"
                 min="1"
                 max="31"
+                required
                 value={diaPago}
-                onChange={e => setDiaPago(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                onChange={(e) => setDiaPago(e.target.value)}
+                disabled={isPending}
+                className="h-10 w-full px-3 text-sm text-numeric"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Frecuencia</label>
-              <select
-                value={frecuencia}
-                onChange={e => setFrecuencia(e.target.value as PaycheckFrequency)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="paycheck-freq"
+                className="text-xs font-medium text-muted-foreground"
               >
-                <option value="quincenal">Quincenal (Cada 15 días)</option>
-                <option value="mensual">Mensual (1 vez al mes)</option>
+                Frecuencia
+              </label>
+              <select
+                id="paycheck-freq"
+                value={frecuencia}
+                onChange={(e) =>
+                  setFrecuencia(e.target.value as PaycheckFrequency)
+                }
+                disabled={isPending}
+                className="h-10 w-full px-3 text-sm"
+              >
+                <option value="quincenal">Quincenal</option>
+                <option value="mensual">Mensual</option>
                 <option value="semanal">Semanal</option>
-                <option value="unico">Pago Único (Venta, trabajo extra, freelance, etc.)</option>
+                <option value="unico">Pago único</option>
               </select>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+
+          <div className="flex items-center gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setIsFormOpen(false)}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl"
+              disabled={isPending}
+              onClick={() => setSheetOpen(false)}
+              className="h-10 flex-1 rounded-xl bg-surface-secondary text-sm font-medium text-foreground hover:bg-surface-tertiary apple-press cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              disabled={loading}
-              className="px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-sm"
+              disabled={isPending}
+              className="h-10 flex-1 rounded-xl bg-primary text-sm font-semibold text-primary-foreground hover:opacity-90 apple-press cursor-pointer disabled:opacity-50"
             >
-              {loading ? 'Guardando...' : 'Guardar Ingreso'}
+              {isPending ? 'Guardando...' : 'Guardar'}
             </button>
           </div>
         </form>
-      )}
+      </AppleSheet>
 
-      {/* List */}
-      <div className="space-y-3">
-        {paychecks.length === 0 ? (
-          <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl">
-            <Wallet className="h-10 w-10 text-slate-400 mx-auto mb-2" />
-            <p className="text-sm text-slate-600 font-medium">No has registrado ingresos aún</p>
-            <p className="text-xs text-slate-400 mt-1">Agrega tus quincenas o ingresos extra para proyectar tu flujo de caja.</p>
-          </div>
-        ) : (
-          paychecks.map(p => (
-            <div key={p.id} className="p-4 bg-white border border-slate-200 rounded-2xl flex items-center justify-between shadow-xs">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
-                  <CheckCircle2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-semibold text-slate-900 text-sm">{p.nombre}</h4>
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                      p.frecuencia === 'unico'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : p.frecuencia === 'quincenal'
-                        ? 'bg-blue-50 text-blue-700 border-blue-200'
-                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                    }`}>
-                      {p.frecuencia === 'unico' ? 'Pago Único (Extra)' : p.frecuencia === 'quincenal' ? 'Quincenal' : p.frecuencia === 'semanal' ? 'Semanal' : 'Mensual'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {p.frecuencia === 'unico' ? `Ingreso de 1 sola vez • Día de cobro: ${p.dia_pago}` : `${p.frecuencia} • Día de pago: ${p.dia_pago}`}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-4">
-                <span className="font-bold text-slate-900 text-base">${p.monto.toLocaleString('es-SV', { minimumFractionDigits: 2 })}</span>
-                <button
-                  onClick={() => handleDelete(p.id)}
-                  className="text-slate-400 hover:text-red-600 p-1 transition-colors"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Eliminar ingreso"
+        description={`¿Seguro que deseas eliminar "${deleteTarget?.nombre || ''}"?`}
+        confirmLabel="Eliminar"
+        cancelLabel="Cancelar"
+        destructive
+        loading={isPending}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

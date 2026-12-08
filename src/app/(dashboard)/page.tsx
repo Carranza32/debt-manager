@@ -1,6 +1,5 @@
 import React from 'react';
-import { createClient } from '@/lib/supabase/server';
-import { obtenerProgresoPresupuestos } from '@/app/actions/budgets';
+import { createClient, getCachedUser } from '@/lib/supabase/server';
 import DashboardClient from '@/components/dashboard-client';
 import { Debt, Payment, UserSettings } from '@/types/debt';
 import { Paycheck, RecurringExpense } from '@/types/finance';
@@ -8,71 +7,61 @@ import { Paycheck, RecurringExpense } from '@/types/finance';
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
-  const supabase = await createClient();
+  const [{ user }, supabase] = await Promise.all([
+    getCachedUser(),
+    createClient(),
+  ]);
 
   const now = new Date();
-  const mes = now.getMonth() + 1;
-  const anio = now.getFullYear();
+  const formattedFirstDay = new Date(now.getFullYear(), now.getMonth(), 1)
+    .toISOString()
+    .split('T')[0];
+  const userId = user?.id || '';
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const [
+    debtsRes,
+    settingsRes,
+    paychecksRes,
+    recurringRes,
+    paymentsRes,
+  ] = await Promise.all([
+    supabase
+      .from('debts')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('user_settings')
+      .select('*')
+      .maybeSingle(),
+    supabase
+      .from('paychecks')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('activa', true),
+    supabase
+      .from('recurring_expenses')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('activa', true),
+    supabase
+      .from('payments')
+      .select('*')
+      .gte('fecha', formattedFirstDay),
+  ]);
 
-  // Fetch debts
-  const { data: debtsData } = await supabase
-    .from('debts')
-    .select('*')
-    .order('created_at', { ascending: false });
+  const debts: Debt[] = (debtsRes.data || []) as Debt[];
+  const paychecks: Paycheck[] = (paychecksRes.data || []) as Paycheck[];
+  const recurringExpenses: RecurringExpense[] = (recurringRes.data || []) as RecurringExpense[];
 
-  // Fetch user settings
-  const { data: settingsData } = await supabase
-    .from('user_settings')
-    .select('*')
-    .maybeSingle();
-
-  // Fetch paychecks
-  const { data: paychecksData } = await supabase
-    .from('paychecks')
-    .select('*')
-    .eq('user_id', user?.id || '')
-    .eq('activa', true);
-
-  // Fetch recurring expenses
-  const { data: recurringData } = await supabase
-    .from('recurring_expenses')
-    .select('*')
-    .eq('user_id', user?.id || '')
-    .eq('activa', true);
-
-  const debts: Debt[] = (debtsData || []) as Debt[];
-  const paychecks: Paycheck[] = (paychecksData || []) as Paycheck[];
-  const recurringExpenses: RecurringExpense[] = (recurringData || []) as RecurringExpense[];
-
-  const userSettings: UserSettings = (settingsData || {
-    user_id: user?.id || '',
+  const userSettings: UserSettings = (settingsRes.data || {
+    user_id: userId,
     ingreso_mensual: null,
     excedente_mensual: null,
     estrategia: 'avalancha',
     updated_at: new Date().toISOString(),
   }) as UserSettings;
 
-  // Fetch payments for current month
-  const firstDayOfMonth = new Date();
-  firstDayOfMonth.setDate(1);
-  const formattedFirstDay = firstDayOfMonth.toISOString().split('T')[0];
-
-  const { data: paymentsData } = await supabase
-    .from('payments')
-    .select('*')
-    .gte('fecha', formattedFirstDay);
-
-  const currentMonthPayments: Payment[] = (paymentsData || []) as Payment[];
-
-  // Fetch budget progress
-  let budgetProgress: any[] = [];
-  try {
-    budgetProgress = await obtenerProgresoPresupuestos(mes, anio);
-  } catch (err) {
-    console.error('Error fetching budget progress on dashboard:', err);
-  }
+  const currentMonthPayments: Payment[] = (paymentsRes.data || []) as Payment[];
 
   return (
     <DashboardClient
@@ -81,7 +70,7 @@ export default async function DashboardPage() {
       paychecks={paychecks}
       recurringExpenses={recurringExpenses}
       currentMonthPayments={currentMonthPayments}
-      budgetProgress={budgetProgress}
+      budgetProgress={[]}
     />
   );
 }

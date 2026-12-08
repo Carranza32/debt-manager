@@ -2,6 +2,18 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function proxy(request: NextRequest) {
+  // Prevent routing loop and skip Supabase Auth roundtrip for standard assets / manifest
+  if (
+    request.nextUrl.pathname.startsWith('/manifest.webmanifest') ||
+    request.nextUrl.pathname.startsWith('/sw.js')
+  ) {
+    return NextResponse.next({
+      request: {
+        headers: request.headers,
+      },
+    })
+  }
+
   let response = NextResponse.next({
     request: {
       headers: request.headers,
@@ -34,14 +46,6 @@ export async function proxy(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser()
 
   const isAuthPage = request.nextUrl.pathname.startsWith('/login') || request.nextUrl.pathname.startsWith('/registro')
-
-  // Prevent routing loop by ignoring standard assets / manifest
-  if (
-    request.nextUrl.pathname.startsWith('/manifest.webmanifest') ||
-    request.nextUrl.pathname.startsWith('/sw.js')
-  ) {
-    return response;
-  }
 
   if (!user && !isAuthPage) {
     const url = request.nextUrl.clone()

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useRouter, useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
+import { CircleNotch } from '@phosphor-icons/react';
 
 export default function EditarDeudaPage() {
   const router = useRouter();
@@ -16,7 +17,7 @@ export default function EditarDeudaPage() {
 
   return (
     <div className="flex h-64 items-center justify-center">
-      <span className="loading loading-spinner text-blue-600"></span>
+      <CircleNotch weight="bold" className="h-6 w-6 animate-spin text-primary" />
     </div>
   );
 }

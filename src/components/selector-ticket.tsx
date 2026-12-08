@@ -3,8 +3,7 @@
 import React, { useState, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { Camera, Loader2, Sparkles } from 'lucide-react';
+import { Camera, CircleNotch } from '@phosphor-icons/react';
 
 interface SelectorTicketProps {
   onSuccess: (data: any, imageUrl: string) => void;
@@ -111,25 +110,24 @@ export default function SelectorTicket({ onSuccess }: SelectorTicketProps) {
         disabled={loading}
         className="hidden"
       />
-      <Button
+      <button
         type="button"
         onClick={handleButtonClick}
         disabled={loading}
-        className="w-full bg-zinc-950 border border-zinc-800 hover:bg-zinc-900 text-violet-400 font-semibold cursor-pointer shadow-md flex items-center justify-center gap-2 py-5"
+        className="w-full h-12 rounded-xl bg-surface-secondary hover:bg-surface-tertiary border border-border text-foreground text-sm font-medium apple-press flex items-center justify-center gap-2.5 cursor-pointer transition-colors disabled:opacity-60"
       >
         {loading ? (
           <>
-            <Loader2 className="h-5 w-5 animate-spin text-violet-500" />
-            Procesando con IA...
+            <CircleNotch weight="bold" className="h-4 w-4 animate-spin text-primary" />
+            <span>Procesando ticket...</span>
           </>
         ) : (
           <>
-            <Camera className="h-5 w-5 text-violet-400" />
-            <Sparkles className="h-4 w-4 text-violet-500 animate-pulse" />
-            Escanear Ticket de Compra
+            <Camera weight="duotone" className="h-4.5 w-4.5 text-primary" />
+            <span>Escanear ticket de compra</span>
           </>
         )}
-      </Button>
+      </button>
     </div>
   );
 }
